@@ -14,7 +14,7 @@ NVIDIA_DEFAULT_MODEL = "openai/gpt-oss-120b"
 [[d1_databases]]
 binding = "DB"
 database_name = "ai-film-studio-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "ffab69fe-6eef-49e9-b4c6-b531de800a66"
 migrations_dir = "migrations"
 
 # Recommended: R2 bucket for renders and exports (videos are larger than the 1.8 MB D1 fallback).
