@@ -43,7 +43,7 @@ function ctxFor() {
     api: async (path, { body }) => {
       assert.match(path, /\/translate$/);
       translated.push(body.target);
-      return { lines: body.lines.map((l) => ({ id: l.id, text: `Anuvad ${l.text}` })) };
+      return { lines: Object.fromEntries(body.lines.map((l) => [l.id, `Anuvad ${l.text}`])) };
     },
     store: async (_job, _name, file) => ({ workerPath: file, bytes: (await stat(file)).size }),
     download: async () => { throw new Error('not used'); },

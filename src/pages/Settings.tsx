@@ -5,6 +5,8 @@ import { CheckCircle2, Copy, Database, Download, KeyRound, LogOut, Monitor, Moon
 import { toast } from 'sonner';
 import { api, downloadFromApi, errorMessage } from '@/lib/api';
 import { useApp, type Settings as S } from '@/lib/app-context';
+import { UI_LANGUAGES } from '@/lib/i18n';
+import { bytes, useLoad } from '@/components/film';
 import { cn, copyText, downloadText, fmtDate } from '@/lib/utils';
 import { ConfirmDialog, PageHeader } from '@/components/common';
 import { PhotoEditor } from '@/components/photo-editor';
@@ -19,19 +21,17 @@ export default function SettingsPage() {
   const tab = params.get('tab') ?? 'profile';
   return (
     <div>
-      <PageHeader title="Settings" description="Profile, appearance, AI, security and your data. Everything is managed here, no code needed." icon="Settings" />
+      <PageHeader title="Settings" description="Profile, appearance and accessibility, interface language, security and your data." icon="Settings" />
       <Tabs value={tab} onValueChange={(v) => setParams({ tab: v })}>
         <TabsList>
           <TabsTrigger value="profile">Profile</TabsTrigger>
-          <TabsTrigger value="appearance">Appearance</TabsTrigger>
-          <TabsTrigger value="ai">AI</TabsTrigger>
+          <TabsTrigger value="appearance">Appearance & accessibility</TabsTrigger>
           <TabsTrigger value="security">Security</TabsTrigger>
           <TabsTrigger value="data">Data</TabsTrigger>
           <TabsTrigger value="about">Limits & about</TabsTrigger>
         </TabsList>
         <TabsContent value="profile"><Profile /></TabsContent>
         <TabsContent value="appearance"><Appearance /></TabsContent>
-        <TabsContent value="ai"><AiSettings /></TabsContent>
         <TabsContent value="security"><Security /></TabsContent>
         <TabsContent value="data"><DataMgmt /></TabsContent>
         <TabsContent value="about"><About /></TabsContent>
@@ -72,12 +72,12 @@ function Profile() {
   };
   return (
     <div className="grid gap-5 lg:grid-cols-2">
-      <Card title="Profile photo" description="Shown in the sidebar and on your dashboard."><PhotoEditor /></Card>
+      <Card title="Profile photo" description="Shown in the sidebar and to collaborators."><PhotoEditor /></Card>
       <Card title="Personal information">
         <form onSubmit={save} className="space-y-4">
           <Field label="Display name"><Input value={f.displayName} onChange={(e) => setF({ ...f, displayName: e.target.value })} required maxLength={80} /></Field>
-          <Field label="Professional title"><Input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} maxLength={120} placeholder="e.g. Digital Marketing Consultant" /></Field>
-          <Field label="About me" hint="The AI assistant uses this to personalise answers."><Textarea value={f.bio} onChange={(e) => setF({ ...f, bio: e.target.value })} rows={4} maxLength={1000} /></Field>
+          <Field label="Professional title"><Input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} maxLength={120} placeholder="e.g. Director, Screenwriter" /></Field>
+          <Field label="About me" hint="Shown to collaborators on your projects."><Textarea value={f.bio} onChange={(e) => setF({ ...f, bio: e.target.value })} rows={4} maxLength={1000} /></Field>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={reset} disabled={!dirty}>Cancel</Button>
             <Button type="submit" loading={busy} disabled={!dirty}><Save /> Save changes</Button>
@@ -97,12 +97,17 @@ function Appearance() {
   ];
   return (
     <div className="grid gap-5 lg:grid-cols-2">
+      <Card title="Interface language" description="The language of menus and buttons. Each film has its own language, set in the project.">
+        <Select value={settings.uiLanguage} onChange={(e) => set({ uiLanguage: e.target.value as S['uiLanguage'] })} aria-label="Interface language">
+          {UI_LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+        </Select>
+      </Card>
       <Card title="Theme">
         <div className="grid grid-cols-2 gap-3">
           {(['dark', 'light'] as const).map((t) => (
-            <button key={t} onClick={() => set({ theme: t })} className={cn('flex items-center gap-3 rounded-xl border p-4 text-left', settings.theme === t && 'border-primary ring-2 ring-primary/30')}>
+            <button key={t} onClick={() => set({ theme: t })} aria-pressed={settings.theme === t} className={cn('flex items-center gap-3 rounded-xl border p-4 text-left', settings.theme === t && 'border-primary ring-2 ring-primary/30')}>
               {t === 'dark' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
-              <div><div className="font-medium capitalize">{t} mode</div><div className="text-xs text-muted-foreground">{t === 'dark' ? 'Deep navy (default)' : 'Bright & clean'}</div></div>
+              <div className="font-medium capitalize">{t} mode</div>
             </button>
           ))}
         </div>
@@ -110,128 +115,25 @@ function Appearance() {
       <Card title="Accent color">
         <div className="flex flex-wrap gap-3">
           {accents.map((a) => (
-            <button key={a.id} onClick={() => set({ accent: a.id })} aria-label={a.id} className={cn('h-10 w-10 rounded-full ring-offset-2 ring-offset-background transition', settings.accent === a.id && 'ring-2 ring-foreground')} style={{ background: a.color }} />
+            <button key={a.id} onClick={() => set({ accent: a.id })} aria-label={`Accent ${a.id}`} aria-pressed={settings.accent === a.id} className={cn('h-10 w-10 rounded-full ring-offset-2 ring-offset-background transition', settings.accent === a.id && 'ring-2 ring-foreground')} style={{ background: a.color }} />
           ))}
         </div>
       </Card>
-      <Card title="Font size">
-        <div className="flex gap-2">
-          {(['sm', 'md', 'lg'] as const).map((s) => (
-            <button key={s} onClick={() => set({ fontSize: s })} className={cn('rounded-lg border px-4 py-2', settings.fontSize === s && 'border-primary bg-primary/10 text-primary', s === 'sm' ? 'text-sm' : s === 'lg' ? 'text-lg' : '')}>{s === 'sm' ? 'Small' : s === 'md' ? 'Medium' : 'Large'}</button>
+      <Card title="Text size">
+        <div className="flex flex-wrap gap-2">
+          {(['sm', 'md', 'lg', 'xl'] as const).map((s) => (
+            <button key={s} onClick={() => set({ fontSize: s })} aria-pressed={settings.fontSize === s} className={cn('rounded-lg border px-4 py-2', settings.fontSize === s && 'border-primary bg-primary/10 text-primary', s === 'sm' ? 'text-sm' : s === 'lg' ? 'text-lg' : s === 'xl' ? 'text-xl' : '')}>{{ sm: 'Small', md: 'Medium', lg: 'Large', xl: 'Extra large' }[s]}</button>
           ))}
         </div>
       </Card>
-      <Card title="Sidebar">
+      <Card title="Accessibility" description="Keyboard navigation works everywhere (Tab, Enter, Esc). A 'Skip to content' link appears on the first Tab press.">
         <div className="space-y-3 text-sm">
-          <label className="flex items-center gap-3"><Switch checked={settings.sidebarCollapsed} onCheckedChange={(v) => set({ sidebarCollapsed: v })} /> Collapsed (icons only) on desktop</label>
-          <label className="flex items-center gap-3"><Switch checked={settings.sidebarShowLabels} onCheckedChange={(v) => set({ sidebarShowLabels: v })} /> Show labels</label>
-          <p className="text-xs text-muted-foreground">Rename, reorder or hide sidebar items in Customize → Sidebar navigation.</p>
+          <label className="flex items-center gap-3"><Switch checked={settings.highContrast} onCheckedChange={(v) => set({ highContrast: v })} /> High contrast</label>
+          <label className="flex items-center gap-3"><Switch checked={settings.reduceMotion} onCheckedChange={(v) => set({ reduceMotion: v })} /> Reduce motion (no animations)</label>
+          <label className="flex items-center gap-3"><Switch checked={settings.captions} onCheckedChange={(v) => set({ captions: v })} /> Show subtitles by default in previews</label>
+          <label className="flex items-center gap-3"><Switch checked={settings.sidebarCollapsed} onCheckedChange={(v) => set({ sidebarCollapsed: v })} /> Compact sidebar on desktop</label>
         </div>
       </Card>
-    </div>
-  );
-}
-
-function AiSettings() {
-  const { settings, updateSettings, system } = useApp();
-  const [ai, setAi] = useState(settings!.ai);
-  const [models, setModels] = useState<string[] | null>(null);
-  const [modelErr, setModelErr] = useState<string | null>(null);
-  const [filter, setFilter] = useState('');
-  const [test, setTest] = useState<{ ok: boolean; msg: string } | null>(null);
-  const [testing, setTesting] = useState(false);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setAi(settings!.ai), [settings]);
-  useEffect(() => {
-    api<{ models: string[] }>('/ai/models').then((r) => setModels(r.models)).catch((e) => setModelErr(errorMessage(e)));
-  }, []);
-  const lengthToTokens = { short: 600, medium: 1500, long: 3500 } as const;
-  const dirty = JSON.stringify(ai) !== JSON.stringify(settings!.ai);
-  const shown = (models ?? []).filter((m) => m.toLowerCase().includes(filter.toLowerCase()));
-
-  return (
-    <div className="grid gap-5 lg:grid-cols-2">
-      <Card title="NVIDIA connection" description="Your API key is stored as an encrypted Cloudflare secret and never sent to the browser.">
-        <div className="space-y-3">
-          <div className="flex items-center gap-2 text-sm">
-            {system?.aiConfigured ? <Badge variant="success"><CheckCircle2 /> API key configured</Badge> : <Badge variant="danger"><XCircle /> NVIDIA_API_KEY not set</Badge>}
-            <span className="text-xs text-muted-foreground">Server default model: {system?.defaultModel}</span>
-          </div>
-          <Button
-            variant="outline"
-            loading={testing}
-            onClick={async () => {
-              setTesting(true);
-              setTest(null);
-              try {
-                const r = await api<{ reply: string; model: string; latencyMs: number; notice?: string | null }>('/ai/test', { json: { model: ai.model || undefined } });
-                setTest({ ok: true, msg: `${r.notice ? `${r.notice} ` : ''}Connected to ${r.model} in ${(r.latencyMs / 1000).toFixed(1)}s. Reply: “${r.reply}”` });
-              } catch (e) {
-                setTest({ ok: false, msg: errorMessage(e) });
-              } finally {
-                setTesting(false);
-              }
-            }}
-          >
-            <PlugZap /> Test connection
-          </Button>
-          {test && <p className={cn('rounded-lg p-2 text-sm', test.ok ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-destructive/10 text-destructive')}>{test.msg}</p>}
-        </div>
-      </Card>
-      <Card title="Model" description="Models listed live from your NVIDIA API account.">
-        {modelErr ? <p className="text-sm text-destructive">{modelErr}</p> : (
-          <div className="space-y-2">
-            <Input placeholder={models ? `Filter ${models.length} models (e.g. gpt-oss, nemotron)` : 'Loading models…'} value={filter} onChange={(e) => setFilter(e.target.value)} />
-            <Select value={ai.model} onChange={(e) => setAi({ ...ai, model: e.target.value })} size={6} className="h-auto">
-              <option value="">Server default ({system?.defaultModel})</option>
-              {shown.map((m) => <option key={m} value={m}>{m}</option>)}
-            </Select>
-            <p className="text-xs text-muted-foreground">Selected: <b>{ai.model || system?.defaultModel}</b>. Use “Test connection” to confirm your account can use it.</p>
-          </div>
-        )}
-      </Card>
-      <Card title="Response style">
-        <div className="space-y-4">
-          <Field label="Response length">
-            <div className="flex gap-2">
-              {(['short', 'medium', 'long'] as const).map((l) => (
-                <button key={l} onClick={() => setAi({ ...ai, responseLength: l, maxTokens: lengthToTokens[l] })} className={cn('rounded-lg border px-4 py-2 text-sm capitalize', ai.responseLength === l && 'border-primary bg-primary/10 text-primary')}>{l}</button>
-              ))}
-            </div>
-          </Field>
-          <Field label={`Max output tokens: ${ai.maxTokens}`}><input type="range" min={256} max={8192} step={128} value={ai.maxTokens} onChange={(e) => setAi({ ...ai, maxTokens: Number(e.target.value) })} className="w-full accent-[hsl(var(--primary))]" /></Field>
-          <Field label={`Creativity (temperature): ${ai.temperature.toFixed(1)}`} hint="Lower = focused and consistent. Higher = more creative. Some models ignore this.">
-            <input type="range" min={0} max={1.5} step={0.1} value={ai.temperature} onChange={(e) => setAi({ ...ai, temperature: Number(e.target.value) })} className="w-full accent-[hsl(var(--primary))]" />
-          </Field>
-        </div>
-      </Card>
-      <Card title="Default instructions & memory">
-        <div className="space-y-4">
-          <Field label="Default system instructions" hint="Added to every AI request, e.g. your brand voice or region."><Textarea value={ai.systemPrompt} onChange={(e) => setAi({ ...ai, systemPrompt: e.target.value })} rows={5} maxLength={4000} placeholder="e.g. I'm a digital marketer in India. Use Indian English and INR when relevant." /></Field>
-          <label className="flex items-center gap-3 text-sm"><Switch checked={ai.memoryEnabled} onCheckedChange={(v) => setAi({ ...ai, memoryEnabled: v })} /> Use AI Memory in answers</label>
-          <label className="flex items-center gap-3 text-sm"><Switch checked={ai.smartRouting} onCheckedChange={(v) => setAi({ ...ai, smartRouting: v })} /> Suggest the best module after chat answers</label>
-        </div>
-      </Card>
-      <div className="flex justify-end gap-2 lg:col-span-2">
-        <Button variant="outline" disabled={!dirty} onClick={() => setAi(settings!.ai)}>Cancel</Button>
-        <Button
-          disabled={!dirty}
-          loading={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              await updateSettings({ ai });
-              toast.success('AI settings saved');
-            } catch (e) {
-              toast.error(errorMessage(e));
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <Save /> Save AI settings
-        </Button>
-      </div>
     </div>
   );
 }
@@ -310,7 +212,7 @@ function Security() {
             <div className="grid grid-cols-2 gap-2 rounded-xl bg-muted p-3 font-mono text-sm">{codes.map((c) => <div key={c}>{c}</div>)}</div>
             <div className="flex gap-2">
               <Button size="sm" variant="outline" onClick={() => copyText(codes.join('\n'))}><Copy /> Copy</Button>
-              <Button size="sm" variant="outline" onClick={() => downloadText('my-ai-workspace-recovery-codes.txt', codes.join('\n'), 'text/plain')}><Download /> Download</Button>
+              <Button size="sm" variant="outline" onClick={() => downloadText('ai-film-studio-recovery-codes.txt', codes.join('\n'), 'text/plain')}><Download /> Download</Button>
               <Button size="sm" onClick={() => setCodes(null)}>Done</Button>
             </div>
           </div>
@@ -344,93 +246,30 @@ function Security() {
 }
 
 function DataMgmt() {
-  const { resetLayout, refresh } = useApp();
-  const [confirm, setConfirm] = useState<null | { title: string; description: string; requireText?: string; label: string; run: () => Promise<void> }>(null);
+  const { refresh } = useApp();
+  const usage = useLoad<{ projects: number; storageBytes: number; rendersToday: number; exportsToday: number; limits: Record<string, unknown> }>('/account/usage');
   const [pw, setPw] = useState('');
-  const [importing, setImporting] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const doImport = async (f: File) => {
-    if (f.size > 20 * 1024 * 1024) return toast.error('File too large (max 20 MB).');
-    setImporting(true);
-    try {
-      const r = await api<{ imported: Record<string, number> }>('/account/import', { raw: await f.text(), headers: { 'content-type': 'application/json' } });
-      toast.success(`Imported: ${Object.entries(r.imported).map(([k, v]) => `${v} ${k.replace(/_/g, ' ')}`).join(', ') || 'nothing'}`);
-      await refresh();
-    } catch (e) {
-      toast.error(errorMessage(e));
-    } finally {
-      setImporting(false);
-      if (fileRef.current) fileRef.current.value = '';
-    }
-  };
-  const actions: { title: string; description: string; label: string; requireText?: string; run: () => Promise<void> }[] = [
-    { title: 'Delete all conversations', description: 'Removes your entire AI chat history.', label: 'Delete conversations', requireText: 'DELETE', run: async () => { await api('/data/conversations', { method: 'DELETE' }); toast.success('Conversations deleted'); } },
-    { title: 'Clear AI memory', description: 'Deletes every memory and its history.', label: 'Clear memories', requireText: 'DELETE', run: async () => { await api('/data/memories', { method: 'DELETE' }); toast.success('Memory cleared'); } },
-    { title: 'Delete all documents', description: 'Deletes uploaded documents and their stored files.', label: 'Delete documents', requireText: 'DELETE', run: async () => { await api('/documents', { method: 'DELETE' }); toast.success('Documents deleted'); } },
-    { title: 'Reset customizations', description: 'Restores the default dashboard, navigation and welcome texts.', label: 'Reset layout', run: async () => { await resetLayout(); toast.success('Layout reset'); } },
-  ];
+  const [confirm, setConfirm] = useState(false);
   return (
     <div className="grid gap-5 lg:grid-cols-2">
-      <Card title="Export your data" description="Download everything (profile, settings, layout, tasks, drafts, calendar, memories, assistants, prompts, workflows, conversations, document text, analytics) as JSON.">
-        <Button onClick={() => downloadFromApi('/account/export', 'my-ai-workspace-export.json').then(() => toast.success('Export downloaded')).catch((e) => toast.error(errorMessage(e)))}><Download /> Export data</Button>
+      <Card title="Your usage" description="Fair-use limits keep the free service available to everyone. Nothing is paywalled.">
+        {usage.data && <ul className="space-y-1 text-sm">
+          <li>Projects you own: <b>{usage.data.projects}</b></li>
+          <li>Stored files: <b>{bytes(usage.data.storageBytes)}</b></li>
+          <li>Scene renders today: <b>{usage.data.rendersToday}</b> of {String(usage.data.limits.rendersPerDay)}</li>
+          <li>Exports today: <b>{usage.data.exportsToday}</b> of {String(usage.data.limits.exportsPerDay)}</li>
+        </ul>}
       </Card>
-      <Card title="Import data" description="Import a MY AI WORKSPACE export file. Items are added alongside existing ones (tasks, drafts, calendar, memories, assistants, prompts, workflows, layout, settings).">
-        <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => e.target.files?.[0] && doImport(e.target.files[0])} />
-        <Button variant="outline" onClick={() => fileRef.current?.click()} loading={importing}><Upload /> Import JSON</Button>
+      <Card title="Export your data" description="Download your profile, settings, projects, screenplays, characters, plans, comments and consent records as JSON.">
+        <Button onClick={() => downloadFromApi('/account/export', 'ai-film-studio-my-data.json').then(() => toast.success('Export downloaded')).catch((e) => toast.error(errorMessage(e)))}><Download /> Export my data</Button>
       </Card>
-      {actions.map((a) => (
-        <Card key={a.title} title={a.title} description={a.description}>
-          <Button variant="outline" className="text-destructive" onClick={() => setConfirm(a)}><Trash2 /> {a.label}</Button>
-        </Card>
-      ))}
-      <Card title="Delete personal data" description="Wipes all content, profile details, photo, settings and layout but keeps your login." className="border-destructive/40">
+      <Card title="Delete account" description="Deletes your account, the projects you own and their files. Projects you only collaborate on stay with their owners. Copies in backups are removed within 30 days." className="border-destructive/40">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-          <Field label="Confirm with password" className="flex-1"><Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
-          <Button
-            variant="destructive"
-            disabled={!pw}
-            onClick={() =>
-              setConfirm({
-                title: 'Delete ALL personal data?',
-                description: 'This cannot be undone. Export your data first if you might need it.',
-                requireText: 'DELETE',
-                label: 'Delete everything',
-                run: async () => {
-                  await api('/account/delete-personal-data', { json: { password: pw, confirm: 'DELETE' } });
-                  setPw('');
-                  toast.success('Personal data deleted');
-                  await refresh();
-                },
-              })
-            }
-          >
-            <Trash2 /> Delete personal data
-          </Button>
+          <Field label="Confirm with password" className="flex-1"><Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" /></Field>
+          <Button variant="destructive" disabled={!pw} onClick={() => setConfirm(true)}><Trash2 /> Delete account</Button>
         </div>
+        <ConfirmDialog open={confirm} onOpenChange={setConfirm} title="Delete your account permanently?" description="Everything you own will be erased." requireText="DELETE MY ACCOUNT" confirmLabel="Delete account" onConfirm={async () => { await api('/account/delete-account', { json: { password: pw, confirm: 'DELETE MY ACCOUNT' } }); toast.success('Account deleted'); await refresh(); }} />
       </Card>
-      <Card title="Delete account" description="Deletes everything including your login. The workspace returns to first-time setup (which requires your SETUP_CODE)." className="border-destructive/40">
-        <Button
-          variant="destructive"
-          disabled={!pw}
-          onClick={() =>
-            setConfirm({
-              title: 'Delete your account permanently?',
-              description: 'Enter your password in the “Delete personal data” card first. Everything will be erased.',
-              requireText: 'DELETE MY ACCOUNT',
-              label: 'Delete account',
-              run: async () => {
-                await api('/account/delete-account', { json: { password: pw, confirm: 'DELETE MY ACCOUNT' } });
-                toast.success('Account deleted');
-                await refresh();
-              },
-            })
-          }
-        >
-          <Trash2 /> Delete account
-        </Button>
-        {!pw && <p className="mt-2 text-xs text-muted-foreground">Enter your password in the card above to enable this.</p>}
-      </Card>
-      <ConfirmDialog open={Boolean(confirm)} onOpenChange={(v) => !v && setConfirm(null)} title={confirm?.title ?? ''} description={confirm?.description} requireText={confirm?.requireText} confirmLabel={confirm?.label} onConfirm={() => confirm!.run()} />
     </div>
   );
 }
@@ -441,19 +280,19 @@ function About() {
     <div className="grid gap-5 lg:grid-cols-2">
       <Card title="Where your data lives">
         <ul className="space-y-2 text-sm">
-          <li className="flex items-center gap-2"><Database className="h-4 w-4 text-primary" /> Database: Cloudflare D1 (your account)</li>
-          <li className="flex items-center gap-2"><Database className="h-4 w-4 text-primary" /> File storage: {system?.storage === 'r2' ? 'Cloudflare R2' : 'Cloudflare D1 (R2 not enabled; files up to 1.8 MB)'}</li>
-          <li className="flex items-center gap-2"><PlugZap className="h-4 w-4 text-primary" /> AI: NVIDIA API via a server-side proxy</li>
+          <li className="flex items-center gap-2"><Database className="h-4 w-4 text-primary" /> Database: Cloudflare D1</li>
+          <li className="flex items-center gap-2"><Database className="h-4 w-4 text-primary" /> Files: {system?.storage === 'r2' ? 'Cloudflare R2' : 'Cloudflare D1 (files up to 1.8 MB; larger renders stay on the render worker)'}</li>
+          <li className="flex items-center gap-2"><PlugZap className="h-4 w-4 text-primary" /> AI writing: {system?.aiConfigured ? 'NVIDIA API (server-side)' : 'not connected'}</li>
+          <li className="flex items-center gap-2"><PlugZap className="h-4 w-4 text-primary" /> Rendering: your own render workers (CPU or GPU computers)</li>
         </ul>
       </Card>
       <Card title="Free-tier limits to know (checked Dec 2026)">
         <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
-          <li>Cloudflare Workers/Pages Functions free plan: 100,000 requests per day, 10 ms CPU per request.</li>
-          <li>Cloudflare D1 free: 5 million rows read and 100,000 rows written per day, 5 GB storage. Limits reset at 00:00 UTC.</li>
-          <li>Cloudflare Pages free: 500 builds per month.</li>
-          <li>NVIDIA build.nvidia.com free access: limited credits (about 1,000 to start) and about 40 requests per minute per model. When exhausted, AI features show a clear error.</li>
-          <li>R2 (optional) free: 10 GB storage, but Cloudflare requires a payment method to enable it.</li>
-          <li>No uptime guarantee: free services can change their terms.</li>
+          <li>Cloudflare Pages Functions free plan: 100,000 requests per day.</li>
+          <li>Cloudflare D1 free: 5 million rows read and 100,000 rows written per day, 5 GB storage.</li>
+          <li>R2 (optional) free: 10 GB storage; Cloudflare asks for a payment method to enable it.</li>
+          <li>NVIDIA build.nvidia.com free access: limited credits and about 40 requests per minute.</li>
+          <li>Video rendering is not done on Cloudflare (no GPUs there): it runs on render workers you connect.</li>
         </ul>
       </Card>
     </div>

@@ -114,6 +114,7 @@ worker.post('/lease', async (c) => {
     const t = now();
     const r = await c.env.DB.prepare("UPDATE jobs SET status = 'leased', lease_owner = ?, lease_expires_at = ?, started_at = COALESCE(started_at, ?), progress = 0, message = 'Started' WHERE id = ? AND status = 'queued'").bind(w.id, t + LEASE_MS, t, j.id).run();
     if (!r.meta.changes) continue; // another worker won the race
+    if (j.kind === 'render_scene' && j.scene_id) await c.env.DB.prepare("UPDATE scenes SET status = 'rendering', updated_at = ? WHERE id = ? AND status = 'queued'").bind(t, j.scene_id).run();
     if (j.scene_id) await c.env.DB.prepare("UPDATE scenes SET status = 'rendering', updated_at = ? WHERE id = ?").bind(t, j.scene_id).run();
     if (j.kind === 'export') await c.env.DB.prepare("UPDATE exports SET status = 'running' WHERE job_id = ?").bind(j.id).run();
     try {

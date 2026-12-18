@@ -143,7 +143,9 @@ export async function renderScene(job, data, ctx) {
       try {
         const lines = pkg.performance.beats.filter((b) => b.line).map((b) => ({ id: String(b.beat), text: b.line }));
         const r = await ctx.api(`/worker/jobs/${job.id}/translate`, { method: 'POST', body: { target: lang, lines } });
-        texts = new Map(r.lines.map((l) => [Number(l.id), l.text]));
+        const entries = Array.isArray(r.lines) ? r.lines.map((l) => [l.id, l.text]) : Object.entries(r.lines ?? {});
+        texts = new Map(entries.map(([id, text]) => [Number(id), text]));
+        if (!texts.size && lines.length) throw new Error('the AI service returned no translation');
       } catch (e) {
         warnings.push(`Second-language (${lang}) dialogue skipped: ${e instanceof Error ? e.message : e}`);
         continue;

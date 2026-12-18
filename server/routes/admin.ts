@@ -51,6 +51,15 @@ const modelInput = z.object({
   config: z.record(z.string(), z.unknown()).default({}), notes: z.string().max(2000).default(''),
 });
 
+// PATCH schema without defaults: omitted fields must stay unchanged (zod fills defaults even in .partial()).
+const modelPatch = z.object({
+  name: z.string().max(120), task: z.enum(['llm', 'tts', 'music', 'sfx', 'image', 'video', 'lipsync', 'asr', 'face_qc', 'encoder']),
+  version: z.string().max(60), source_url: z.string().url().max(500).or(z.literal('')), licence: z.string().max(120), licence_url: z.string().url().max(500).or(z.literal('')),
+  commercial_use: z.enum(['yes', 'no', 'conditional', 'unknown']), min_vram_gb: z.number().min(0).max(200), min_ram_gb: z.number().min(0).max(2000),
+  size_gb: z.number().min(0).max(2000), runs_on: z.enum(['api', 'worker']), fallback_id: z.string().max(60).nullable(),
+  config: z.record(z.string(), z.unknown()), notes: z.string().max(2000), enabled: z.boolean(), verifyLicence: z.boolean(),
+}).partial();
+
 admin.post('/models', async (c) => {
   const m = parse(modelInput, await body(c.req));
   const t = now();
@@ -64,7 +73,7 @@ admin.post('/models', async (c) => {
 admin.patch('/models/:id', async (c) => {
   const cur = await c.env.DB.prepare('SELECT * FROM ai_models WHERE id = ?').bind(c.req.param('id')).first<Record<string, unknown>>();
   if (!cur) fail(404, 'Model not found.', 'not_found');
-  const input = parse(modelInput.omit({ id: true }).partial().extend({ enabled: z.boolean().optional(), verifyLicence: z.boolean().optional() }), await body(c.req));
+  const input = parse(modelPatch, await body(c.req));
   const licenceChanged = (input.licence !== undefined && input.licence !== cur.licence) || (input.commercial_use !== undefined && input.commercial_use !== cur.commercial_use) || (input.version !== undefined && input.version !== cur.version);
   let verifiedAt = cur.licence_verified_at as number | null;
   let verifiedBy = cur.licence_verified_by as string | null;
@@ -327,6 +336,25 @@ admin.get('/audit', async (c) => {
 admin.get('/users', async (c) => {
   const { results } = await c.env.DB.prepare('SELECT id, username, display_name, is_admin, status, created_at FROM users ORDER BY created_at').all();
   return c.json({ users: results });
+});
+
+admin.patch('/users/:id', async (c) => {
+  const input = parse(z.object({ isAdmin: z.boolean().optional(), status: z.enum(['active', 'restricted', 'suspended']).optional(), reason: z.string().max(500).default('') }), await body(c.req));
+  const target = await c.env.DB.prepare('SELECT id, is_admin FROM users WHERE id = ?').bind(c.req.param('id')).first<{ id: string; is_admin: number }>();
+  if (!target) fail(404, 'User not found.', 'not_found');
+  if (input.isAdmin === false && target.is_admin) {
+    const others = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1 AND id != ?').bind(target.id).first<{ n: number }>();
+    if (!others?.n) fail(409, 'There must always be at least one administrator.', 'last_admin');
+  }
+  if (input.status && input.status !== 'active' && target.is_admin) fail(409, 'Remove administrator rights before restricting this account.', 'is_admin');
+  if (input.isAdmin !== undefined) await c.env.DB.prepare('UPDATE users SET is_admin = ? WHERE id = ?').bind(input.isAdmin ? 1 : 0, target.id).run();
+  if (input.status) {
+    await c.env.DB.prepare('UPDATE users SET status = ? WHERE id = ?').bind(input.status, target.id).run();
+    await c.env.DB.prepare('INSERT INTO account_actions (id, user_id, action, reason, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(newId('act_'), target.id, input.status === 'active' ? 'reinstate' : input.status === 'suspended' ? 'suspend' : 'restrict', input.reason || 'Administrator action', c.get('user').id, now()).run();
+    if (input.status === 'suspended') await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(target.id).run();
+  }
+  await audit(c.env, c.get('user').id, null, 'user.update', 'user', target.id, JSON.stringify({ isAdmin: input.isAdmin, status: input.status }));
+  return c.json({ ok: true });
 });
 
 /** Full database backup as JSON (passwords, TOTP secrets and session tokens excluded). */

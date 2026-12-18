@@ -56,6 +56,14 @@ export function parse<T extends z.ZodTypeAny>(schema: T, data: unknown): z.infer
   return r.data;
 }
 
+/** Parse a PATCH body: zod applies defaults even inside .partial(), so keep only keys the client sent. */
+export function parsePatch<T extends z.ZodTypeAny>(schema: T, data: unknown): Partial<z.infer<T>> {
+  const out = parse(schema, data) as Record<string, unknown>;
+  const sent = data && typeof data === 'object' ? new Set(Object.keys(data as object)) : new Set<string>();
+  for (const k of Object.keys(out)) if (!sent.has(k)) delete out[k];
+  return out as Partial<z.infer<T>>;
+}
+
 export async function body(req: { json: () => Promise<unknown> }): Promise<unknown> {
   try {
     return await req.json();

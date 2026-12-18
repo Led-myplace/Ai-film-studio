@@ -484,3 +484,4 @@ CREATE TABLE IF NOT EXISTS playlists (
   items TEXT NOT NULL DEFAULT '[]',                 -- project ids in order
   created_at INTEGER NOT NULL
 )
+;

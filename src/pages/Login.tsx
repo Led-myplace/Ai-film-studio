@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Copy, Download, KeyRound, LifeBuoy, LogIn, ShieldCheck, Sparkles } from 'lucide-react';
+import { Clapperboard, Copy, Download, KeyRound, LifeBuoy, LogIn, ShieldCheck, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, errorMessage, setCsrf } from '@/lib/api';
 import { useApp } from '@/lib/app-context';
@@ -24,13 +24,25 @@ export default function LoginPage() {
   const [codes, setCodes] = useState<string[] | null>(null);
 
   const isSetup = status === 'setup';
+  // New collaborators arrive with an invitation link (/invite/<token>) and create their account here.
+  const inviteToken = /^\/invite\/([A-Za-z0-9_-]{10,100})$/.exec(window.location.pathname)?.[1] ?? '';
+  const [register, setRegister] = useState(Boolean(inviteToken));
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const isRegister = !isSetup && register && Boolean(inviteToken);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setBusy(true);
     try {
-      if (isSetup) {
+      if (isRegister) {
+        if (password !== password2) throw new Error('Passwords do not match.');
+        if (!acceptTerms) throw new Error('Please accept the terms and privacy policy.');
+        const r = await api<{ recoveryCodes: string[]; csrf: string; projectId: string }>('/auth/register', { json: { username, password, displayName, token: inviteToken, acceptTerms: true } });
+        setCsrf(r.csrf);
+        window.history.replaceState(null, '', `/projects/${r.projectId}`);
+        setCodes(r.recoveryCodes);
+      } else if (isSetup) {
         if (password !== password2) throw new Error('Passwords do not match.');
         const r = await api<{ recoveryCodes: string[]; csrf: string }>('/auth/setup', { json: { username, password, displayName, setupCode } });
         setCsrf(r.csrf);
@@ -70,9 +82,9 @@ export default function LoginPage() {
           </div>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => copyText(codes.join('\n'))}><Copy /> Copy</Button>
-            <Button variant="outline" onClick={() => downloadText('my-ai-workspace-recovery-codes.txt', codes.join('\n'), 'text/plain')}><Download /> Download</Button>
+            <Button variant="outline" onClick={() => downloadText('ai-film-studio-recovery-codes.txt', codes.join('\n'), 'text/plain')}><Download /> Download</Button>
           </div>
-          <Button className="w-full" onClick={() => refresh()}>I saved them, open my workspace</Button>
+          <Button className="w-full" onClick={() => refresh()}>I saved them, open the studio</Button>
         </div>
       </Centered>
     );
@@ -82,15 +94,17 @@ export default function LoginPage() {
     <Centered>
       <form onSubmit={submit} className="space-y-4">
         <div className="space-y-1">
-          <h2 className="text-xl font-semibold">{isSetup ? 'Create your private workspace' : mode === 'recover' ? 'Reset password' : needOtp ? 'Two-step verification' : 'Welcome back'}</h2>
+          <h2 className="text-xl font-semibold">{isRegister ? 'Join the production' : isSetup ? 'Create the studio administrator' : mode === 'recover' ? 'Reset password' : needOtp ? 'Two-step verification' : 'Welcome back'}</h2>
           <p className="text-sm text-muted-foreground">
-            {isSetup
-              ? 'This one-time setup creates the single owner account. Registration closes afterwards.'
+            {isRegister
+              ? 'You were invited to collaborate. Create your account to join (or sign in if you already have one).'
+              : isSetup
+              ? 'This one-time setup creates the first account, which is the administrator. Others join through project invitations.'
               : mode === 'recover'
                 ? 'Use one of your recovery codes to set a new password.'
                 : needOtp
                   ? 'Enter the 6-digit code from your authenticator app.'
-                  : 'Sign in to your personal AI workspace.'}
+                  : 'Sign in to the studio.'}
           </p>
         </div>
         {isSetup && !setupCodeConfigured && (
@@ -98,12 +112,12 @@ export default function LoginPage() {
         )}
         {!needOtp && (
           <>
-            {isSetup && (
+            {(isSetup || isRegister) && (
               <Field label="Your name">
                 <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required maxLength={80} autoComplete="name" />
               </Field>
             )}
-            <Field label="Username" hint={isSetup ? '3-40 characters: letters, numbers, . _ - @' : undefined}>
+            <Field label="Username" hint={isSetup || isRegister ? '3-40 characters: letters, numbers, . _ - @' : undefined}>
               <Input value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="username" autoCapitalize="none" />
             </Field>
             {mode === 'recover' && (
@@ -111,10 +125,10 @@ export default function LoginPage() {
                 <Input value={recoveryCode} onChange={(e) => setRecoveryCode(e.target.value)} required placeholder="XXXXX-XXXXX" className="font-mono" />
               </Field>
             )}
-            <Field label={mode === 'recover' ? 'New password' : 'Password'} hint={isSetup || mode === 'recover' ? 'At least 10 characters, with letters and numbers.' : undefined}>
-              <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete={isSetup || mode === 'recover' ? 'new-password' : 'current-password'} />
+            <Field label={mode === 'recover' ? 'New password' : 'Password'} hint={isSetup || isRegister || mode === 'recover' ? 'At least 10 characters, with letters and numbers.' : undefined}>
+              <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete={isSetup || isRegister || mode === 'recover' ? 'new-password' : 'current-password'} />
             </Field>
-            {(isSetup || mode === 'recover') && (
+            {(isSetup || isRegister || mode === 'recover') && (
               <Field label="Confirm password">
                 <Input type="password" value={password2} onChange={(e) => setPassword2(e.target.value)} required autoComplete="new-password" />
               </Field>
@@ -126,6 +140,12 @@ export default function LoginPage() {
             )}
           </>
         )}
+        {isRegister && (
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={acceptTerms} onChange={(e) => setAcceptTerms(e.target.checked)} className="mt-1" />
+            <span>I accept the <a href="/api/terms" target="_blank" rel="noopener noreferrer" className="text-primary underline">terms of use and privacy policy</a>. I keep ownership of what I create.</span>
+          </label>
+        )}
         {needOtp && (
           <Field label="Verification code">
             <Input value={otp} onChange={(e) => setOtp(e.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={8} autoFocus className="text-center font-mono text-lg tracking-[0.4em]" />
@@ -133,9 +153,14 @@ export default function LoginPage() {
         )}
         <ErrorBox error={error} />
         <Button type="submit" className="w-full" size="lg" loading={busy}>
-          {isSetup ? <><Sparkles /> Create workspace</> : mode === 'recover' ? <><KeyRound /> Reset password</> : <><LogIn /> Sign in</>}
+          {isRegister ? <><Sparkles /> Create account and join</> : isSetup ? <><Sparkles /> Create administrator</> : mode === 'recover' ? <><KeyRound /> Reset password</> : <><LogIn /> Sign in</>}
         </Button>
-        {!isSetup && (
+        {inviteToken && !isSetup && (
+          <button type="button" className="w-full text-sm text-primary underline" onClick={() => { setRegister(!register); setError(null); }}>
+            {register ? 'I already have an account: sign in' : 'I am new: create an account'}
+          </button>
+        )}
+        {!isSetup && !isRegister && (
           <button
             type="button"
             className="flex w-full items-center justify-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
@@ -159,13 +184,13 @@ function Centered({ children }: { children: React.ReactNode }) {
       <div className="w-full max-w-md animate-fade-up">
         <div className="mb-6 text-center">
           <div className="gradient-bg mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl shadow-xl shadow-primary/30">
-            <Sparkles className="h-7 w-7 text-white" />
+            <Clapperboard className="h-7 w-7 text-white" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">MY AI WORKSPACE</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Your Personal AI-Powered Productivity &amp; Marketing Hub.</p>
+          <h1 className="text-2xl font-bold tracking-tight">AI FILM STUDIO</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Write, cast, direct, render and export films with AI departments, free.</p>
         </div>
         <div className="glass rounded-2xl p-6 shadow-2xl">{children}</div>
-        <p className="mt-4 text-center text-xs text-muted-foreground">Private workspace · Secure session · Your data stays in your Cloudflare account</p>
+        <p className="mt-4 text-center text-xs text-muted-foreground">Private projects · Secure sessions · You own what you create</p>
       </div>
     </div>
   );

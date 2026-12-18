@@ -28,15 +28,16 @@ http
       const last = p.messages[p.messages.length - 1].content;
       const sys = p.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n');
       let content = `STUB REPLY to: ${last.slice(0, 80)}`;
-      if (sys.includes('ONLY valid JSON')) {
-        if (last.includes('"items"')) content = JSON.stringify({ items: [{ date: last.match(/(\d{4}-\d{2})/)[1] + '-05', title: 'Stub idea', platform: 'Instagram', category: 'Tips', notes: 'n' }] });
-        else if (last.includes('optimizedPrompt')) content = JSON.stringify({ optimizedPrompt: 'Better prompt', changes: ['a'], rationale: 'r' });
-        else if (last.includes('"scores"')) content = JSON.stringify({ scores: [{ criterion: 'Clarity', score: 8, reason: 'ok' }], overall: 8, summary: 's', improvements: [] });
-        else if (last.includes('"intent"')) content = '```json\n' + JSON.stringify({ intent: 'write_email', category: 'content_creation', module: 'email', confidence: 0.9, entities: {}, reasoning: 'r' }) + '\n```';
-        else content = JSON.stringify({ ok: true });
-      } else if (sys.includes('<<route:')) {
-        content += '\n<<route:email>>';
-      }
+      if (sys.includes('Translate film dialogue')) {
+        const { lines } = JSON.parse(last);
+        content = JSON.stringify({ lines: lines.map((l) => ({ id: l.id, text: `अनुवाद ${l.text}` })) });
+      } else if (sys.includes('script editor')) {
+        content = JSON.stringify({ issues: [{ severity: 'minor', kind: 'pacing', message: 'Stub review: scene 2 could be tighter.', scene: 2 }] });
+      } else if (sys.includes('casting director')) {
+        content = JSON.stringify({ characters: [] });
+      } else if (sys.includes('AI Writer')) {
+        content = 'INT. STUB ROOM - DAY\n\nANNA (30s, a teacher) reads a note.\n\nANNA\nIt was here all along.\n';
+      } else if (sys.includes('ONLY valid JSON')) content = JSON.stringify({ ok: true });
       return send(200, { model: p.model, choices: [{ message: { role: 'assistant', content } }], usage: { total_tokens: 10 } });
     }
     send(404, { detail: 'not found' });

@@ -1,78 +1,87 @@
-# Deploying MY AI WORKSPACE (free)
+# Deploying AI FILM STUDIO (free)
 
-Everything here uses free plans. Nothing needs a credit card. You'll end up with a URL like `https://my-ai-workspace.pages.dev` that redeploys automatically whenever `main` changes on GitHub.
-
-Time needed: about 15 minutes.
+The website and API run on Cloudflare's free plans. Rendering runs on a computer you control (your PC, a spare laptop or a GPU server), so heavy video work costs nothing on Cloudflare. About 20 minutes.
 
 ## 1. Get a free NVIDIA API key
 
-1. Go to <https://build.nvidia.com> and sign in or create a free account.
-2. Open any model page and choose **Get API Key**. It starts with `nvapi-`.
-3. Keep it somewhere safe. **Do not paste it into chat, GitHub, or any file in this repo.** You'll put it into Cloudflare in step 4.
+1. Go to <https://build.nvidia.com>, sign in, open any model page and choose **Get API Key** (starts with `nvapi-`).
+2. Keep it private. **Never paste it into chat, GitHub or any file in this repo.** It goes into Cloudflare in step 4.
 
 ## 2. Create the database (Cloudflare D1)
 
-1. Sign in to <https://dash.cloudflare.com> (free account).
-2. Go to **Storage & Databases → D1 SQL Database → Create**.
-3. Name it `my-ai-workspace-db` and create it.
-4. Copy the **Database ID** shown on the database page (a long ID like `1a2b3c4d-...`). It is not a secret.
-5. Put it into `wrangler.toml` in GitHub: open the file on github.com, click the pencil, replace `REPLACE_WITH_YOUR_D1_DATABASE_ID` with your ID, and commit to `main`. (Or send the ID to Claude and it will commit it.)
+1. Sign in to <https://dash.cloudflare.com>.
+2. **Storage & Databases → D1 SQL Database → Create**, name it `ai-film-studio-db`.
+3. Copy its **Database ID** (not a secret) and put it into `wrangler.toml` in place of `REPLACE_WITH_YOUR_D1_DATABASE_ID`. Commit to `main`.
 
-You do **not** need to create tables. The app creates them on its first request.
+Tables are created automatically on the first request.
 
 ## 3. Connect the GitHub repo to Cloudflare Pages
 
-1. In the Cloudflare dashboard go to **Workers & Pages → Create** and choose the **Pages** option, then **Import an existing Git repository** (wording may vary slightly).
-2. Connect GitHub and pick `my-ai-workspace`.
-3. Build settings:
-   - Production branch: `main`
-   - Framework preset: `None` (or Vite)
-   - Build command: `npm run build`
-   - Build output directory: `dist`
-4. Save and deploy. The first build takes 1 to 2 minutes.
+1. **Workers & Pages → Create → Pages → Import an existing Git repository**, pick `ai-film-studio`.
+2. Production branch `main`, build command `npm run build`, output directory `dist`.
+3. Save and deploy.
 
-Bindings (the `DB` database, the default model) come from `wrangler.toml`, so you don't set them in the dashboard.
+## 4. Add the secrets
 
-## 4. Add the two secrets
-
-In **Workers & Pages → my-ai-workspace → Settings → Variables and Secrets**, for **Production**, add as type **Secret** (encrypted):
+In **Workers & Pages → ai-film-studio → Settings → Variables and Secrets** (Production, type **Secret**):
 
 | Name | Value |
 | --- | --- |
 | `NVIDIA_API_KEY` | your `nvapi-...` key |
-| `SETUP_CODE` | a long random phrase you choose (needed once, to create your owner account) |
+| `SETUP_CODE` | a long random phrase, needed once to create the administrator account |
 
-Then go to **Deployments** and **Retry deployment** (secrets apply to new deployments).
+Then **Deployments → Retry deployment**.
 
 ## 5. First run
 
-1. Open `https://my-ai-workspace.pages.dev` (or the URL Cloudflare shows).
-2. Enter your `SETUP_CODE`, choose a username and a password (at least 10 characters, with letters and numbers).
-3. Save the recovery codes it shows you.
-4. Go to **Settings → AI → Test connection** to confirm NVIDIA works.
-5. Optional: **Settings → Security** to turn on an authenticator app.
+1. Open your `*.pages.dev` URL, enter the `SETUP_CODE`, choose a username and password, save the recovery codes. This first account is the administrator.
+2. **Administration → Model Centre → Seed register.** Every model starts disabled. Read each licence, press **Verify licence**, then **Enable** the ones you want. Start with `espeak-ng`, `builtin-synth` and `ffmpeg` (all free and commercial-safe).
+3. **Administration → Workers → Add worker.** Copy the token (shown once).
 
-After the owner account exists, the setup screen is closed for good. You may delete the `SETUP_CODE` secret.
+## 6. Run a render worker
 
-## Optional: R2 for larger files
+Requirements: Node.js 20+, ffmpeg. Recommended: espeak-ng. Optional: Python 3 with `kokoro` for better voices, Piper, Whisper, an NVIDIA GPU.
 
-Without R2, photos and uploaded files are stored in D1 (up to about 1.8 MB each). R2 gives 10 GB free but Cloudflare asks for a payment method to enable it. If you choose to, create bucket `my-ai-workspace-files`, uncomment the `[[r2_buckets]]` block in `wrangler.toml`, and push.
+Linux (Debian/Ubuntu):
+
+```bash
+sudo apt install ffmpeg espeak-ng
+git clone https://github.com/Led-myplace/ai-film-studio && cd ai-film-studio && npm install
+AFS_API=https://<your-site>.pages.dev/api AFS_WORKER_TOKEN=<token> npm run worker
+```
+
+Windows (PowerShell, with ffmpeg and espeak-ng installed via `winget install ffmpeg` and the espeak-ng installer):
+
+```powershell
+$env:AFS_API="https://<your-site>.pages.dev/api"; $env:AFS_WORKER_TOKEN="<token>"; npm run worker
+```
+
+The worker reports its hardware (GPU, RAM, disk, installed tools) to the Model Centre. Options: `AFS_CONCURRENCY` (parallel jobs), `AFS_DATA_DIR`, `AFS_KEEP_LOCAL=1` (never upload media; files stay on the worker), `AFS_ONCE=1` (exit when the queue is empty).
+
+Model files (for example Kokoro) are downloaded only after an administrator approves the download in the Model Centre.
+
+## 7. Storage for renders
+
+Without R2, finished files are stored in D1 (about 1.8 MB per file); larger files stay on the worker and the app tells you where. For full-length films enable R2 (10 GB free; Cloudflare asks for a payment method on the account): create bucket `ai-film-studio-files`, uncomment the `[[r2_buckets]]` block in `wrangler.toml`, push.
+
+## 8. Backups
+
+- **Administration → Audit & backup → Download backup** saves the database as JSON straight to your computer (passwords, TOTP secrets and session tokens are left out).
+- Full SQL export from your own computer: `npx wrangler d1 export ai-film-studio-db --remote --output backup.sql` (after `npx wrangler login`). Keep backups private; do not commit them to this public repository.
 
 ## Free-tier limits (checked December 2026)
 
 - Pages Functions / Workers free: 100,000 requests a day, 10 ms CPU per request.
-- D1 free: 5 million rows read and 100,000 rows written a day, 5 GB storage; resets 00:00 UTC.
-- Pages free: 500 builds a month.
-- NVIDIA free access: limited starter credits and about 40 requests a minute per model. When they run out, the app shows a clear "AI unavailable" message.
-- No uptime guarantee. Free plans can change their terms.
+- D1 free: 5 million rows read and 100,000 rows written a day, 5 GB storage.
+- NVIDIA free access: limited starter credits and about 40 requests a minute per model. When they run out the app says AI is unavailable; rule-based departments keep working.
+- The app's own fair-use limits (renders, exports and AI calls per day/hour) are in `server/film/policy.ts`.
 
 ## Troubleshooting
 
-| Message in the app | Fix |
+| Message | Fix |
 | --- | --- |
-| "The database is not connected" | `wrangler.toml` still has the placeholder ID, or the build ran before you changed it. Fix the ID and redeploy. |
-| "AI is not connected" banner | `NVIDIA_API_KEY` secret is missing, or you didn't redeploy after adding it. |
-| "NVIDIA has retired the model" |  NVIDIA retired it (HTTP 410). The app normally switches to a working model by itself; if every candidate fails, choose another model in Settings → AI. |
-| "NVIDIA rejected the API key" | Key typo or revoked. Create a new key and update the secret. |
-| "SETUP_CODE secret is not set" | Add the `SETUP_CODE` secret and redeploy. |
-| Locked out, forgot password | Use a recovery code on the login screen ("Forgot password? Use a recovery code"). |
+| "The database is not connected" | `wrangler.toml` still has the placeholder ID. Fix it and redeploy. |
+| "AI is not connected" | `NVIDIA_API_KEY` missing, or no redeploy after adding it. |
+| Scenes stay "queued" | No worker is running, the project is paused, or the worker has no enabled text-to-speech model. Check Administration → Workers. |
+| "Enable requires a verified licence" | Verify the model's licence in the Model Centre first. |
+| QC shows "incomplete" | A check could not run (for example lip-sync on the animatic renderer). The app never shows "pass" for checks that did not run. |

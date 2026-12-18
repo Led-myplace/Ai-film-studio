@@ -11,12 +11,18 @@ export interface User {
   otpEnabled: boolean;
   recoveryCodesLeft: number;
   createdAt: number;
+  isAdmin: boolean;
+  status: string;
 }
 
 export interface Settings {
   theme: 'dark' | 'light';
   accent: 'blue' | 'purple' | 'cyan' | 'emerald' | 'rose' | 'amber';
-  fontSize: 'sm' | 'md' | 'lg';
+  fontSize: 'sm' | 'md' | 'lg' | 'xl';
+  uiLanguage: 'en' | 'hi';
+  highContrast: boolean;
+  reduceMotion: boolean;
+  captions: boolean;
   sidebarCollapsed: boolean;
   sidebarShowLabels: boolean;
   ai: {
@@ -55,15 +61,18 @@ interface Ctx {
 
 const AppContext = createContext<Ctx | null>(null);
 
-export function applyAppearance(s: Pick<Settings, 'theme' | 'accent' | 'fontSize'>) {
+export function applyAppearance(s: Pick<Settings, 'theme' | 'accent' | 'fontSize'> & Partial<Pick<Settings, 'uiLanguage' | 'highContrast' | 'reduceMotion'>>) {
   const html = document.documentElement;
+  html.lang = s.uiLanguage ?? 'en';
+  html.classList.toggle('high-contrast', Boolean(s.highContrast));
+  html.classList.toggle('reduce-motion', Boolean(s.reduceMotion));
   html.classList.toggle('dark', s.theme === 'dark');
   html.dataset.accent = s.accent;
   html.dataset.font = s.fontSize;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', s.theme === 'dark' ? '#0b1020' : '#f5f7fb');
   try {
     // Only non-sensitive appearance preferences are cached locally to avoid a flash on load.
-    localStorage.setItem('maw-appearance', JSON.stringify({ theme: s.theme, accent: s.accent, fontSize: s.fontSize }));
+    localStorage.setItem('afs-appearance', JSON.stringify({ theme: s.theme, accent: s.accent, fontSize: s.fontSize, uiLanguage: s.uiLanguage, highContrast: s.highContrast, reduceMotion: s.reduceMotion }));
   } catch {
     /* ignore */
   }

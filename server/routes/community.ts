@@ -176,6 +176,19 @@ community.post('/playlists', async (c) => {
   return c.json({ id });
 });
 
+community.put('/playlists/:id', async (c) => {
+  await activeUser(c);
+  const input = parse(z.object({ title: z.string().trim().min(1).max(100).optional(), visibility: z.enum(['public', 'private']).optional(), items: z.array(z.string().max(40)).max(200).optional() }), await body(c.req));
+  const pl = await c.env.DB.prepare('SELECT * FROM playlists WHERE id = ? AND owner_id = ?').bind(c.req.param('id'), c.get('user').id).first<{ id: string; title: string; visibility: string; items: string }>();
+  if (!pl) fail(404, 'Playlist not found.', 'not_found');
+  for (const id of input.items ?? []) {
+    const ok = await c.env.DB.prepare("SELECT id FROM projects WHERE id = ? AND visibility = 'public'").bind(id).first();
+    if (!ok) fail(400, 'Playlists can only contain public productions.', 'validation');
+  }
+  await c.env.DB.prepare('UPDATE playlists SET title = ?, visibility = ?, items = ? WHERE id = ?').bind(input.title ?? pl.title, input.visibility ?? pl.visibility, input.items ? JSON.stringify([...new Set(input.items)]) : pl.items, pl.id).run();
+  return c.json({ ok: true });
+});
+
 community.delete('/playlists/:id', async (c) => {
   await c.env.DB.prepare('DELETE FROM playlists WHERE id = ? AND owner_id = ?').bind(c.req.param('id'), c.get('user').id).run();
   return c.json({ ok: true });

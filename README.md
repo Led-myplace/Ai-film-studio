@@ -1,52 +1,65 @@
-# MY AI WORKSPACE
+# AI FILM STUDIO
 
-**Your Personal AI-Powered Productivity & Marketing Hub.** A private, single-owner web app that runs on free tiers: Cloudflare Pages + Pages Functions (API), Cloudflare D1 (database), and the NVIDIA API (AI models).
+A free, open-source AI film production system. You write (or paste) a screenplay; a team of AI departments casts it, plans every scene, directs the performances, scores and mixes it, and a render worker on your own computer turns it into a finished film with subtitles, dual-language audio, posters, trailers and credits. Every step can be approved, rejected, edited, regenerated, locked and restored.
 
-- Deploy guide: [docs/DEPLOY.md](docs/DEPLOY.md)
+- Design documents (architecture, department diagram, schema, API, model and licence register, hardware matrix, infrastructure report, testing strategy, security plan, roadmap): [docs/DESIGN.md](docs/DESIGN.md)
+- Deploy guide (free tiers) and render worker setup: [docs/DEPLOY.md](docs/DEPLOY.md)
 - Security notes: [docs/SECURITY.md](docs/SECURITY.md)
-- Feature guide: [docs/FEATURES.md](docs/FEATURES.md)
 
-## What's inside
+## What works today
 
 | Area | Highlights |
 | --- | --- |
-| Account | First-run owner setup protected by a setup code, login with lockout, optional authenticator-app (TOTP) step and single-use recovery codes, session list and sign-out-everywhere |
-| Profile | Name, title, bio, photo upload with crop/zoom/rotate, replace and remove |
-| Dashboard | Editable welcome text, sections you can add, hide, rename and drag, 6+ quick actions, shortcuts, column layout, preview and reset |
-| AI Assistant | Chat with history, copy, regenerate, clear, voice input, suggested prompts, memory, and routing chips that open the right module |
-| Marketing | Content Studio, Content Calendar (month/week/day, drag to reschedule), SEO Assistant, Ads Assistant, Analytics (CSV import, manual entry, labelled demo data, charts, AI insights) |
-| Personal | Tasks with Plan My Day, Email Assistant, Documents (PDF/DOCX/TXT summarize and ask), AI Memory with history, Research (live web retrieval with sources) |
-| AI Studio | Custom AI modules (builder, runner, pin to sidebar), Prompt Studio (playground, compare, evaluate, library with versions, optimizer, 5 worked examples, JSON and intent tools, workflows), Saved Drafts |
-| Customization | Sidebar order, labels, icons, groups, visibility; theme, accent colour, font size |
-| Settings | Profile, appearance, AI (model list, test connection, temperature, length, system prompt), security, data export/import/delete, limits |
+| Story intelligence | Fountain/plain screenplay import, AI Writer, 3-act structure, character arcs, twists, flashbacks, foreshadowing, cliffhangers, plot-hole and continuity checks before anything renders, issues you can fix or dismiss |
+| AI departments | Casting, Assistant Director (schedule), Acting Director, Cinematographer, Production Designer, Costume Designer, Music & Sound, Film Editor, all reporting to the AI Film Director; plans are versioned and lockable |
+| Performance | Eyes, blinking, brows, mouth, breathing, hands, head, posture, walking, sit/stand, reactions, pauses, crying, laughter, shock, nervous gestures, per-character acting styles, listener reactions, scene-level performance controller |
+| Continuity | Character identity database (approved designs are never silently replaced), costumes, locations, props, cross-scene continuity checks |
+| Approvals | Approve, reject, edit, regenerate, lock, restore any version; locks are enforced by the API (HTTP 423); storyboard approval is required before rendering |
+| Audio | Dialogue (espeak-ng, Kokoro, Piper; XTTS only with recorded voice consent), generated music, ambience and foley, sidechain ducking, EBU R128 loudness, true-peak limiting, stems, subtitles, dual-language tracks |
+| Export | MP4, MKV, WebM; 16:9, 9:16, 1:1, 4:3, custom; 24/25/30/60 fps; 720p/1080p+; posters, thumbnails, trailers, credits, title cards, soft or burned subtitles, platform presets, stems zip, manifest with AI disclosure |
+| Quality control | 14 checks on real measurements (ffprobe, black/freeze/silence detection, loudness). Checks that could not run are shown as "not run", and a scene never shows "pass" unless every check actually ran |
+| Collaboration | Roles (owner, director, screenwriter, editor, character designer, voice editor, viewer), invitations, comments, version history, approval history, audit log |
+| Production | Job queue with pause and resume, real-time progress, retries with backoff, notifications |
+| Model Centre | Licence register, hardware detection, models start disabled until an administrator verifies the licence; commercial projects only use commercially licensed models; nothing large downloads without approval |
+| Legal and privacy | Likeness and voice-cloning consents, copyright and content reports with appeals, data export, account deletion, retention settings; the platform never claims ownership of your films |
+| Community (optional) | Public project pages, creator pages, playlists, moderation |
+| Admin | Users, workers, infrastructure and fair-use monitoring, analytics from real database events only, database backup export |
+| Accessibility | English and Hindi interface (independent of the film's language), font sizes, high contrast, reduced motion, keyboard navigation, captions |
 
-## Honesty rules built into the app
+Basic functionality is free and never requires payment.
 
-- If the NVIDIA API is not configured, rate-limited or down, the app says so. It never invents a reply.
-- SEO and Ads tools never invent search volume, difficulty, rankings, backlinks or traffic. Output is labelled AI-generated, live-retrieved, user-provided or demo.
-- Demo analytics data is labelled DEMO DATA everywhere it appears.
-- The app does not post or schedule to social networks. The calendar is a planner.
+## Honest limits
+
+- The built-in renderer makes **animatics**: 2D animated characters on a designed set, cut by the editor's decisions, with real audio. Photorealistic video needs a licensed video model on a GPU worker (see the Model Centre and the hardware matrix in the design document).
+- Lip-sync accuracy is not measured by the built-in renderer, so QC reports it as "not run" and the scene shows "incomplete" rather than "pass".
+- AI writing, validation and translation use the NVIDIA API (free key). Without a key the rule-based departments still work and AI features say they are unavailable.
 
 ## Local development
 
 ```bash
 npm install
-cp .dev.vars.example .dev.vars        # put your own NVIDIA key + a setup code here (never commit)
+cp .dev.vars.example .dev.vars        # your NVIDIA key + a setup code (never commit this file)
 npm run build
 npm run dev:api                       # API + built site on http://localhost:8788
 npm run dev                           # optional: Vite hot reload on :5173, proxies /api to :8788
 ```
 
-The database tables are created automatically on first request. `npm run db:migrate:local` does the same with wrangler.
+Render worker (needs Node 20+ and ffmpeg; espeak-ng recommended):
+
+```bash
+AFS_API=http://localhost:8788/api AFS_WORKER_TOKEN=<token from Admin > Workers> npm run worker
+```
 
 ## Tests
 
 ```bash
 npm run check                         # schema embed check + TypeScript
+npm run test:unit                     # film engines (story, casting, performance, QC, ...)
+npm run test:worker                   # real renders and exports with ffmpeg
 npm run test:stub &                   # local fake NVIDIA server (tests only)
-# set NVIDIA_BASE_URL=http://127.0.0.1:9911/v1 in .dev.vars, then:
-npm run dev:api &
-npm test                              # end-to-end API tests
+# with NVIDIA_BASE_URL=http://127.0.0.1:9911/v1 in .dev.vars:
+npm run db:reset:local && npm run dev:api &
+npm test                              # end-to-end: 10 scenarios incl. concurrent workers and a real render
 ```
 
 If you change `migrations/*.sql`, run `npm run gen:schema` and commit `server/schema.generated.ts`.
@@ -55,9 +68,15 @@ If you change `migrations/*.sql`, run `npm run gen:schema` and commit `server/sc
 
 ```
 functions/api/[[path]].ts   Pages Function entry, hands /api/* to the Hono app
-server/                     API: auth, routes, NVIDIA client, storage, web retrieval
+server/film/                Film engines: story, casting, performance, continuity, departments, director, QC, policy
+server/routes/              API: auth, film, worker, admin, legal, community, account
 migrations/                 D1 schema (SQL)
+worker/                     Render worker: hardware probe, animatic renderer, TTS, mixing, measurement, export
 src/                        React + TypeScript + Tailwind UI
-tests/                      API tests and the local NVIDIA stub
-public/_headers             Security headers (CSP etc.) for the static site
+tests/                      Unit, worker and end-to-end tests, local NVIDIA stub
+docs/                       Design, deploy and security documents
 ```
+
+## Licence
+
+MIT. Films you make are yours. Third-party AI models keep their own licences; the Model Centre records them.

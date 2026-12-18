@@ -4,7 +4,7 @@ import type { AppEnv } from '../env';
 import { aiConfigured } from '../nvidia';
 import { getProjectFile, putFile, sniffImage } from '../storage';
 import { rateLimit } from '../auth';
-import { body, fail, newId, now, parse, randomToken, safeJson, sha256 } from '../util';
+import { body, fail, newId, now, parse, parsePatch, randomToken, safeJson, sha256 } from '../util';
 import { enrichCast, reviewStory, writeScreenplay } from '../film/ai';
 import { proposeCast } from '../film/casting';
 import { canTransition, type SceneState } from '../film/director';
@@ -85,7 +85,7 @@ function permissionsFor(role: Role) {
 
 film.patch('/projects/:id', async (c) => {
   const { project } = await projectAccess(c, c.req.param('id'), 'preproduce');
-  const input = parse(projectInput.partial().extend({
+  const input = parsePatch(projectInput.partial().extend({
     settings: z.object({
       autoRegenerate: z.enum(['off', 'ask', 'auto']).optional(),
       regenerateChecks: z.array(z.string().max(40)).max(14).optional(),
@@ -435,7 +435,7 @@ film.patch('/costumes/:id', async (c) => {
   if (!cos) fail(404, 'Costume not found.', 'not_found');
   await projectAccess(c, cos.project_id, 'edit_characters');
   assertUnlocked(cos, 'This costume');
-  const input = parse(costumeSchema.partial(), await body(c.req));
+  const input = parsePatch(costumeSchema.partial(), await body(c.req));
   const next = { ...safeJson<Record<string, unknown>>(cos.data, {}), ...input };
   await snapshot(c.env, cos.project_id, 'costume', cos.id, cos.version, { data: safeJson(cos.data, {}), name: cos.name, status: cos.status }, c.get('user').id, 'before edit');
   await c.env.DB.prepare("UPDATE costumes SET name = ?, data = ?, status = CASE WHEN status = 'approved' THEN 'proposed' ELSE status END, version = version + 1, updated_at = ? WHERE id = ?").bind(input.name ?? cos.name, JSON.stringify(next), now(), cos.id).run();
@@ -455,7 +455,7 @@ film.patch('/locations/:id', async (c) => {
   if (!loc) fail(404, 'Location not found.', 'not_found');
   await projectAccess(c, loc.project_id, 'edit_design');
   assertUnlocked(loc, 'This location');
-  const input = parse(z.object({ description: z.string().max(1000), palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).max(6), setDressing: z.array(z.string().max(80)).max(30), standingProps: z.array(z.string().max(80)).max(30), kind: z.enum(['room', 'building', 'exterior', 'vehicle', 'other']) }).partial(), await body(c.req));
+  const input = parse(z.object({ description: z.string().max(1000), palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).max(6), setDressing: z.array(z.string().max(80)).max(30), standingProps: z.array(z.string().max(80)).max(30), kind: z.enum(['room', 'building', 'exterior', 'vehicle', 'other']), interior: z.boolean() }).partial(), await body(c.req));
   await snapshot(c.env, loc.project_id, 'location', loc.id, loc.version, { data: safeJson(loc.data, {}), status: loc.status, name: loc.name }, c.get('user').id, 'before edit');
   await c.env.DB.prepare("UPDATE locations SET data = ?, status = CASE WHEN status = 'approved' THEN 'proposed' ELSE status END, version = version + 1, updated_at = ? WHERE id = ?").bind(JSON.stringify({ ...safeJson(loc.data, {}), ...input }), now(), loc.id).run();
   return c.json({ ok: true });

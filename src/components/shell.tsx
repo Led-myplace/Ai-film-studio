@@ -2,17 +2,40 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ChevronsLeft, ChevronsRight, LogOut, Menu, Moon, Sun, X, AlertTriangle, ExternalLink } from 'lucide-react';
 import { useApp } from '@/lib/app-context';
+import { useT } from '@/lib/i18n';
+import { api } from '@/lib/api';
 import { Icon } from '@/lib/icons';
 import { cn } from '@/lib/utils';
 import { Avatar } from './common';
 import { Button } from './ui/button';
 
 export function AppShell() {
-  const { user, settings, layout, updateSettings, logout, system } = useApp();
+  const { user, settings, updateSettings, logout, system } = useApp();
+  const t = useT();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
   const loc = useLocation();
   const nav = useNavigate();
   useEffect(() => setMobileOpen(false), [loc.pathname]);
+  // Real-time-ish notification badge (polls every 20 s while the tab is visible).
+  useEffect(() => {
+    let alive = true;
+    const load = () => { if (document.visibilityState === 'visible') api<{ unread: number }>('/film/notifications').then((r) => alive && setUnread(r.unread)).catch(() => {}); };
+    load();
+    const id = setInterval(load, 20000);
+    return () => { alive = false; clearInterval(id); };
+  }, [loc.pathname]);
+  const layout = {
+    welcome: { title: 'AI FILM STUDIO' },
+    nav: [
+      { id: 'projects', label: t('nav.projects'), icon: 'Video', path: '/', group: t('nav.group.studio'), hidden: false },
+      { id: 'notifications', label: `${t('nav.notifications')}${unread ? ` (${unread})` : ''}`, icon: 'Bell', path: '/notifications', group: t('nav.group.studio'), hidden: false },
+      { id: 'community', label: t('nav.community'), icon: 'Users', path: '/community', group: t('nav.group.share'), hidden: false },
+      { id: 'legal', label: t('nav.legal'), icon: 'FileText', path: '/legal', group: t('nav.group.share'), hidden: false },
+      { id: 'admin', label: t('nav.admin'), icon: 'Cpu', path: '/admin', group: t('nav.group.system'), hidden: !user?.isAdmin },
+      { id: 'settings', label: t('nav.settings'), icon: 'Settings', path: '/settings', group: t('nav.group.system'), hidden: false },
+    ],
+  };
   const collapsed = settings?.sidebarCollapsed ?? false;
   const showLabels = settings?.sidebarShowLabels ?? true;
 
@@ -30,12 +53,12 @@ export function AppShell() {
         <div className={cn('flex items-center gap-2.5 px-4 pb-3 pt-5', compact && 'justify-center px-2')}>
           <Link to="/" className="flex items-center gap-2.5">
             <div className="gradient-bg flex h-9 w-9 shrink-0 items-center justify-center rounded-xl shadow-lg shadow-primary/30">
-              <Icon name="Sparkles" className="h-5 w-5 text-white" />
+              <Icon name="Video" className="h-5 w-5 text-white" />
             </div>
             {!compact && (
               <div className="leading-tight">
                 <div className="text-sm font-bold tracking-wide">{layout.welcome.title || 'MY AI WORKSPACE'}</div>
-                <div className="text-[10px] text-muted-foreground">Personal AI Hub</div>
+                <div className="text-[10px] text-muted-foreground">{t('app.tagline')}</div>
               </div>
             )}
           </Link>
@@ -106,6 +129,7 @@ export function AppShell() {
 
   return (
     <div className="flex min-h-dvh">
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-foreground">Skip to content</a>
       <aside className={cn('sticky top-0 hidden h-dvh shrink-0 border-r bg-sidebar/80 backdrop-blur-xl transition-[width] duration-200 lg:block', collapsed ? 'w-[76px]' : 'w-64')}>{sidebar(false)}</aside>
       {mobileOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
@@ -122,10 +146,13 @@ export function AppShell() {
         {system && !system.aiConfigured && (
           <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
             <AlertTriangle className="h-4 w-4 shrink-0" />
-            AI is not connected: add the NVIDIA_API_KEY secret in your Cloudflare project settings and redeploy. AI buttons will show an error until then.
+            AI writing is not connected: add the NVIDIA_API_KEY secret in your Cloudflare project settings and redeploy. Everything else (rules-based departments, rendering, export) works without it.
           </div>
         )}
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        {user?.status === 'restricted' && (
+          <div role="alert" className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs">Your account is restricted by a moderator. You can view your projects and file an appeal under Consents & legal.</div>
+        )}
+        <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
           <Outlet />
         </main>
       </div>

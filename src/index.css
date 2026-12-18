@@ -57,6 +57,13 @@
   html[data-font='sm'] { font-size: 14px; }
   html[data-font='md'] { font-size: 16px; }
   html[data-font='lg'] { font-size: 18px; }
+  html[data-font='xl'] { font-size: 20px; }
+  /* Accessibility: high contrast and reduced motion (Settings > Appearance & accessibility). */
+  html.high-contrast { --muted-foreground: 0 0% 85%; --border: 0 0% 70%; }
+  html.high-contrast:not(.dark) { --muted-foreground: 0 0% 20%; --border: 0 0% 25%; --foreground: 0 0% 0%; }
+  html.high-contrast a, html.high-contrast button { text-decoration-thickness: 2px; }
+  html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  :focus-visible { outline: 3px solid hsl(var(--primary)); outline-offset: 2px; }
 
   * { @apply border-border; }
   body {
