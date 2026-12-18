@@ -328,7 +328,7 @@ function Moderation() {
 function Users() {
   const state = useLoad<{ users: { id: string; username: string; display_name: string; is_admin: number; status: string; created_at: number }[] }>('/admin/users');
   return (
-    <Section title="Users" description="People join through project invitations. Administrators manage models, workers and moderation.">
+    <Section title="Users" description="Anyone can sign up at /signup, and project owners can also invite collaborators. Administrators manage models, workers and moderation.">
       <Loadable state={state}>
         {(d) => (
           <ul className="divide-y text-sm">

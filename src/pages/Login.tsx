@@ -24,11 +24,12 @@ export default function LoginPage() {
   const [codes, setCodes] = useState<string[] | null>(null);
 
   const isSetup = status === 'setup';
-  // New collaborators arrive with an invitation link (/invite/<token>) and create their account here.
+  // Anyone can create an account here. Invited collaborators arrive with /invite/<token>, and
+  // /signup opens the sign-up form directly (a link to share with new people).
   const inviteToken = /^\/invite\/([A-Za-z0-9_-]{10,100})$/.exec(window.location.pathname)?.[1] ?? '';
-  const [register, setRegister] = useState(Boolean(inviteToken));
+  const [register, setRegister] = useState(Boolean(inviteToken) || /^\/signup\/?$/.test(window.location.pathname));
   const [acceptTerms, setAcceptTerms] = useState(false);
-  const isRegister = !isSetup && register && Boolean(inviteToken);
+  const isRegister = !isSetup && register && mode === 'login' && !needOtp;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,9 +39,9 @@ export default function LoginPage() {
       if (isRegister) {
         if (password !== password2) throw new Error('Passwords do not match.');
         if (!acceptTerms) throw new Error('Please accept the terms and privacy policy.');
-        const r = await api<{ recoveryCodes: string[]; csrf: string; projectId: string }>('/auth/register', { json: { username, password, displayName, token: inviteToken, acceptTerms: true } });
+        const r = await api<{ recoveryCodes: string[]; csrf: string; projectId: string | null }>('/auth/register', { json: { username, password, displayName, token: inviteToken || undefined, acceptTerms: true } });
         setCsrf(r.csrf);
-        window.history.replaceState(null, '', `/projects/${r.projectId}`);
+        window.history.replaceState(null, '', r.projectId ? `/projects/${r.projectId}` : '/');
         setCodes(r.recoveryCodes);
       } else if (isSetup) {
         if (password !== password2) throw new Error('Passwords do not match.');
@@ -94,12 +95,14 @@ export default function LoginPage() {
     <Centered>
       <form onSubmit={submit} className="space-y-4">
         <div className="space-y-1">
-          <h2 className="text-xl font-semibold">{isRegister ? 'Join the production' : isSetup ? 'Create the studio administrator' : mode === 'recover' ? 'Reset password' : needOtp ? 'Two-step verification' : 'Welcome back'}</h2>
+          <h2 className="text-xl font-semibold">{isRegister ? (inviteToken ? 'Join the production' : 'Create your account') : isSetup ? 'Create the studio administrator' : mode === 'recover' ? 'Reset password' : needOtp ? 'Two-step verification' : 'Welcome back'}</h2>
           <p className="text-sm text-muted-foreground">
             {isRegister
-              ? 'You were invited to collaborate. Create your account to join (or sign in if you already have one).'
+              ? inviteToken
+                ? 'You were invited to collaborate. Create your account to join (or sign in if you already have one).'
+                : 'Sign up free to write, cast, direct and render your own films.'
               : isSetup
-              ? 'This one-time setup creates the first account, which is the administrator. Others join through project invitations.'
+              ? 'This one-time setup creates the first account, which is the administrator. Everyone else can sign up from the sign-in page.'
               : mode === 'recover'
                 ? 'Use one of your recovery codes to set a new password.'
                 : needOtp
@@ -153,11 +156,11 @@ export default function LoginPage() {
         )}
         <ErrorBox error={error} />
         <Button type="submit" className="w-full" size="lg" loading={busy}>
-          {isRegister ? <><Sparkles /> Create account and join</> : isSetup ? <><Sparkles /> Create administrator</> : mode === 'recover' ? <><KeyRound /> Reset password</> : <><LogIn /> Sign in</>}
+          {isRegister ? <><Sparkles /> {inviteToken ? 'Create account and join' : 'Create account'}</> : isSetup ? <><Sparkles /> Create administrator</> : mode === 'recover' ? <><KeyRound /> Reset password</> : <><LogIn /> Sign in</>}
         </Button>
-        {inviteToken && !isSetup && (
+        {!isSetup && mode === 'login' && !needOtp && (
           <button type="button" className="w-full text-sm text-primary underline" onClick={() => { setRegister(!register); setError(null); }}>
-            {register ? 'I already have an account: sign in' : 'I am new: create an account'}
+            {register ? 'Already have an account? Sign in' : 'New here? Create an account'}
           </button>
         )}
         {!isSetup && !isRegister && (

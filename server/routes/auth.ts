@@ -59,35 +59,65 @@ auth.post('/setup', async (c) => {
   return c.json({ ok: true, recoveryCodes: codes, csrf });
 });
 
-/** New collaborators create an account from a project invitation link (no open sign-up). */
+/**
+ * Anyone can create an account (open sign-up). With an invitation token, the new account also
+ * joins that project with the role the owner chose.
+ */
 auth.post('/register', async (c) => {
   checkOrigin(c);
-  const rl = await rateLimit(c.env, `register:${clientIp(c)}`, 10, 60 * 60 * 1000);
+  const ip = clientIp(c);
+  const rl = await rateLimit(c.env, `register:${ip}`, 10, 60 * 60 * 1000);
   if (!rl.ok) fail(429, `Too many attempts. Try again in ${rl.retryAfter} seconds.`, 'rate_limited');
   const input = parse(
-    z.object({ username, password: z.string(), displayName: z.string().trim().min(1).max(80), token: z.string().min(10).max(100), acceptTerms: z.literal(true) }),
+    z.object({
+      username,
+      password: z.string(),
+      displayName: z.string().trim().min(1).max(80),
+      token: z.string().min(10).max(100).optional(),
+      acceptTerms: z.literal(true),
+    }),
     await body(c.req),
   );
-  const inv = await c.env.DB.prepare('SELECT * FROM invitations WHERE token_hash = ?').bind(await sha256(input.token)).first<{ id: string; project_id: string; role: string; expires_at: number; accepted_at: number | null }>();
-  if (!inv || inv.accepted_at || inv.expires_at < now()) fail(404, 'This invitation is invalid, expired or already used.', 'bad_invite');
+  const admin = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM users').first<{ n: number }>();
+  if ((admin?.n ?? 0) === 0) fail(409, 'This studio has not been set up yet. The owner must create the administrator first.', 'setup_required');
+  let inv: { id: string; project_id: string; role: string } | null = null;
+  if (input.token) {
+    const row = await c.env.DB.prepare('SELECT * FROM invitations WHERE token_hash = ?').bind(await sha256(input.token)).first<{ id: string; project_id: string; role: string; expires_at: number; accepted_at: number | null }>();
+    if (!row || row.accepted_at || row.expires_at < now()) fail(404, 'This invitation is invalid, expired or already used.', 'bad_invite');
+    inv = row;
+  }
   const problem = passwordProblem(input.password);
   if (problem) fail(400, problem, 'weak_password');
   const exists = await c.env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(input.username.toLowerCase()).first();
   if (exists) fail(409, 'That username is taken.', 'exists');
+  // Successful open sign-ups are limited per network to slow down mass account creation.
+  if (!inv) {
+    const created = await rateLimit(c.env, `signup-ok:${ip}`, 5, 24 * 60 * 60 * 1000);
+    if (!created.ok) fail(429, `Too many new accounts from this network today. Try again in ${Math.ceil(created.retryAfter / 3600)} hour(s).`, 'rate_limited');
+  }
   const id = newId('usr_');
   const t = now();
   const codes = newRecoveryCodes();
-  await c.env.DB.batch([
+  const stmts = [
     c.env.DB.prepare(`INSERT INTO users (id, username, password_hash, display_name, title, bio, recovery_hashes, created_at, updated_at) VALUES (?, ?, ?, ?, '', '', ?, ?, ?)`)
       .bind(id, input.username.toLowerCase(), await hashPassword(input.password), input.displayName, JSON.stringify(await hashCodes(codes)), t, t),
     c.env.DB.prepare('INSERT INTO user_settings (user_id, settings, layout, updated_at) VALUES (?, ?, ?, ?)').bind(id, '{}', '{}', t),
-    c.env.DB.prepare('INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').bind(inv.project_id, id, inv.role, t),
-    c.env.DB.prepare('UPDATE invitations SET accepted_by = ?, accepted_at = ? WHERE id = ?').bind(id, t, inv.id),
     c.env.DB.prepare("INSERT INTO consents (id, user_id, kind, statement, doc_version, granted_at) VALUES (?, ?, 'terms', 'Accepted terms and privacy policy at sign-up', '2026-12-18', ?)").bind(newId('cns_'), id, t),
-    c.env.DB.prepare("INSERT INTO audit_log (id, actor_id, project_id, action, target_kind, target_id, detail, created_at) VALUES (?, ?, ?, 'member.join', 'user', ?, ?, ?)").bind(newId('aud_'), id, inv.project_id, id, inv.role, t),
-  ]);
+  ];
+  if (inv) {
+    stmts.push(
+      c.env.DB.prepare('INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').bind(inv.project_id, id, inv.role, t),
+      c.env.DB.prepare('UPDATE invitations SET accepted_by = ?, accepted_at = ? WHERE id = ?').bind(id, t, inv.id),
+      c.env.DB.prepare("INSERT INTO audit_log (id, actor_id, project_id, action, target_kind, target_id, detail, created_at) VALUES (?, ?, ?, 'member.join', 'user', ?, ?, ?)").bind(newId('aud_'), id, inv.project_id, id, inv.role, t),
+    );
+  } else {
+    stmts.push(
+      c.env.DB.prepare("INSERT INTO audit_log (id, actor_id, project_id, action, target_kind, target_id, detail, created_at) VALUES (?, ?, NULL, 'user.signup', 'user', ?, 'open sign-up', ?)").bind(newId('aud_'), id, id, t),
+    );
+  }
+  await c.env.DB.batch(stmts);
   const csrf = await createSession(c, id);
-  return c.json({ ok: true, recoveryCodes: codes, csrf, projectId: inv.project_id });
+  return c.json({ ok: true, recoveryCodes: codes, csrf, projectId: inv?.project_id ?? null });
 });
 
 auth.post('/login', async (c) => {
