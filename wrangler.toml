@@ -1,0 +1,25 @@
+# Cloudflare Pages configuration for AI FILM STUDIO.
+# Secrets (NVIDIA_API_KEY, SETUP_CODE) are NEVER stored here. Set them in the Cloudflare dashboard
+# (Workers & Pages > ai-film-studio > Settings > Variables and Secrets) or with `wrangler pages secret put`.
+name = "ai-film-studio"
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+# Starting NVIDIA model. NVIDIA retires models often; if this one is retired (HTTP 410) the app
+# automatically switches to a working model from NVIDIA's live list. You can also pick one in Settings > AI.
+NVIDIA_DEFAULT_MODEL = "openai/gpt-oss-120b"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ai-film-studio-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+# Recommended: R2 bucket for renders and exports (videos are larger than the 1.8 MB D1 fallback).
+# Cloudflare requires a payment method on the account before R2 can be enabled, even on the free tier.
+# Without this binding, files are stored in D1 automatically (max ~1.8 MB per file).
+# [[r2_buckets]]
+# binding = "FILES"
+# bucket_name = "ai-film-studio-files"

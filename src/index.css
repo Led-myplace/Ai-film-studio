@@ -1,0 +1,111 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --radius: 0.9rem;
+    --primary: 217 91% 60%;
+    --primary-foreground: 0 0% 100%;
+    --ring: var(--primary);
+    --accent2: 262 83% 66%;
+    /* light theme */
+    --background: 220 33% 97%;
+    --foreground: 224 40% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 224 40% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 224 40% 12%;
+    --secondary: 220 25% 93%;
+    --secondary-foreground: 224 40% 16%;
+    --muted: 220 25% 94%;
+    --muted-foreground: 220 12% 42%;
+    --accent: 220 30% 92%;
+    --accent-foreground: 224 40% 14%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 20% 87%;
+    --input: 220 20% 85%;
+    --sidebar: 0 0% 100%;
+  }
+  .dark {
+    --background: 226 45% 7%;
+    --foreground: 220 30% 94%;
+    --card: 225 35% 11%;
+    --card-foreground: 220 30% 94%;
+    --popover: 225 35% 12%;
+    --popover-foreground: 220 30% 94%;
+    --secondary: 225 25% 17%;
+    --secondary-foreground: 220 30% 92%;
+    --muted: 225 25% 15%;
+    --muted-foreground: 220 15% 64%;
+    --accent: 225 28% 19%;
+    --accent-foreground: 220 30% 95%;
+    --destructive: 0 70% 56%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 225 22% 20%;
+    --input: 225 22% 22%;
+    --sidebar: 226 40% 9%;
+  }
+  [data-accent='blue'] { --primary: 217 91% 60%; --accent2: 262 83% 66%; }
+  [data-accent='purple'] { --primary: 262 83% 64%; --accent2: 217 91% 60%; }
+  [data-accent='cyan'] { --primary: 190 90% 46%; --accent2: 217 91% 60%; }
+  [data-accent='emerald'] { --primary: 158 70% 42%; --accent2: 190 90% 46%; }
+  [data-accent='rose'] { --primary: 346 80% 58%; --accent2: 262 83% 66%; }
+  [data-accent='amber'] { --primary: 32 95% 52%; --accent2: 346 80% 58%; }
+
+  html[data-font='sm'] { font-size: 14px; }
+  html[data-font='md'] { font-size: 16px; }
+  html[data-font='lg'] { font-size: 18px; }
+
+  * { @apply border-border; }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+  .dark body {
+    background-image:
+      radial-gradient(1200px 600px at 85% -10%, hsl(var(--accent2) / 0.10), transparent 60%),
+      radial-gradient(900px 500px at -10% 10%, hsl(var(--primary) / 0.10), transparent 60%);
+    background-attachment: fixed;
+  }
+  ::selection { background: hsl(var(--primary) / 0.35); }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: hsl(var(--border)); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+}
+
+@layer components {
+  .glass { @apply bg-card/80 backdrop-blur-xl border border-border/70; }
+  .gradient-text {
+    background: linear-gradient(90deg, hsl(var(--primary)), hsl(var(--accent2)));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .gradient-bg { background: linear-gradient(135deg, hsl(var(--primary)), hsl(var(--accent2))); }
+  .card-hover { @apply transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-primary/5 hover:border-primary/40; }
+  .skeleton {
+    background: linear-gradient(90deg, hsl(var(--muted)) 25%, hsl(var(--accent)) 50%, hsl(var(--muted)) 75%);
+    background-size: 200% 100%;
+    @apply animate-shimmer rounded-md;
+  }
+}
+
+/* Markdown output */
+.prose-ai { @apply text-[0.95rem] leading-relaxed; }
+.prose-ai h1 { @apply text-xl font-semibold mt-4 mb-2; }
+.prose-ai h2 { @apply text-lg font-semibold mt-4 mb-2; }
+.prose-ai h3 { @apply text-base font-semibold mt-3 mb-1.5; }
+.prose-ai p { @apply my-2; }
+.prose-ai ul { @apply list-disc pl-5 my-2 space-y-1; }
+.prose-ai ol { @apply list-decimal pl-5 my-2 space-y-1; }
+.prose-ai a { @apply text-primary underline underline-offset-2 break-words; }
+.prose-ai code { @apply bg-muted px-1.5 py-0.5 rounded text-[0.85em]; }
+.prose-ai pre { @apply bg-muted p-3 rounded-lg overflow-x-auto my-3 text-sm; }
+.prose-ai pre code { @apply bg-transparent p-0; }
+.prose-ai blockquote { @apply border-l-4 border-primary/50 pl-3 italic text-muted-foreground my-3; }
+.prose-ai table { @apply w-full text-sm my-3 border-collapse block overflow-x-auto; }
+.prose-ai th { @apply text-left font-semibold bg-muted px-3 py-2 border border-border; }
+.prose-ai td { @apply px-3 py-2 border border-border align-top; }
+.prose-ai hr { @apply my-4; }
+.prose-ai input[type='checkbox'] { @apply mr-2; }

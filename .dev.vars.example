@@ -1,0 +1,3 @@
+# Copy to .dev.vars for local development only. Never commit .dev.vars.
+NVIDIA_API_KEY=nvapi-your-key-here
+SETUP_CODE=choose-a-long-random-setup-code
