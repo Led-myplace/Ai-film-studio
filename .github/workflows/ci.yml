@@ -27,7 +27,7 @@ jobs:
         run: npm run test:worker
       - name: End-to-end API tests
         run: |
-          printf 'SETUP_CODE=local-setup-code-123\nNVIDIA_API_KEY=ci-test-key\nNVIDIA_BASE_URL=http://127.0.0.1:9911/v1\n' > .dev.vars
+          printf 'SETUP_CODE=local-setup-code-123\nNVIDIA_API_KEY=test-key-local\nNVIDIA_BASE_URL=http://127.0.0.1:9911/v1\n' > .dev.vars
           node tests/nvidia-stub.mjs > stub.log 2>&1 &
           npm run db:reset:local
           npx wrangler pages dev dist --port 8788 > wrangler.log 2>&1 &

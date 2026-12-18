@@ -75,7 +75,7 @@ test('story: screenplay, validation, casting, approvals, locks and versions', as
   assert.equal(r.status, 409, 'pre-production requires validation first');
   r = await admin.api(`/film/episodes/${ctx.episodeId}/screenplay/validate`, { json: { ai: true } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.ok(r.data.report.issues.some((i) => i.source === 'ai' || i.message.includes('Stub review')), 'AI review merged');
+  assert.ok(r.data.report.issues.some((i) => i.source === 'ai' || i.message.includes('Stub review')), `AI review merged: ${r.data.aiNotice}`);
   r = await admin.api(`/film/episodes/${ctx.episodeId}`);
   for (const i of r.data.issues.filter((x) => x.severity === 'critical' && x.status === 'open')) await admin.api(`/film/story-issues/${i.id}`, { method: 'PATCH', json: { status: 'dismissed' } });
   r = await admin.api(`/film/episodes/${ctx.episodeId}/preproduce`, { json: {} });
