@@ -15,7 +15,7 @@ import {
   aiFairUse, assertUnlocked, audit, event, getPlans, notifyProject, projectAccess, roleIn, sceneAccess, snapshot, touchProject, VERSIONED, writePlan,
   type PlanRow, type ProjectRow, type SceneRow,
 } from '../film/repo';
-import { loadCast, loadEpisode, preproduceEpisode, projectContinuity, qcScene, scenePackage, syncScenes, validateEpisode, type CharacterRow, type CostumeRow, type EpisodeRow } from '../film/service';
+import { loadCast, loadEpisode, preproduceEpisode, saveScreenplayVersion, projectContinuity, qcScene, scenePackage, syncScenes, validateEpisode, type CharacterRow, type CostumeRow, type EpisodeRow } from '../film/service';
 import { referenceSheet } from '../film/sheets';
 import { DEPARTMENTS, type CharacterIdentity, type Costume, type ParsedScene, type RenderMeasurements, type StoryReport } from '../film/types';
 
@@ -230,15 +230,9 @@ film.put('/episodes/:id/screenplay', async (c) => {
   const { ep, sp, project } = await episodeAccess(c, c.req.param('id'), 'edit_story');
   assertUnlocked(sp, 'The screenplay');
   const input = parse(z.object({ body: z.string().max(400_000), note: z.string().max(300).default(''), source: z.enum(['user', 'ai']).default('user') }), await body(c.req));
-  if (input.body === sp.body) return c.json({ ok: true, unchanged: true, conflicts: [] });
-  await snapshot(c.env, project.id, 'screenplay', sp.id, sp.version, { body: sp.body, status: sp.status }, u.id, 'before edit');
-  await c.env.DB.prepare("UPDATE screenplays SET body = ?, status = 'draft', validation = NULL, validated_at = NULL, version = version + 1, updated_by = ?, updated_at = ? WHERE id = ?").bind(input.body, u.id, now(), sp.id).run();
-  await snapshot(c.env, project.id, 'screenplay', sp.id, sp.version + 1, { body: input.body, status: 'draft' }, u.id, input.note || (input.source === 'ai' ? 'AI Writer draft' : 'edited'));
-  const parsed = parseFountain(input.body);
-  const { conflicts } = await syncScenes(c.env, project, ep, parsed, u.id);
-  await touchProject(c.env, project.id);
-  await notifyProject(c.env, project.id, 'shared_update', `Screenplay updated: ${project.title}`, `${u.username} edited the screenplay (${parsed.scenes.length} scenes).`, `/projects/${project.id}/episodes/${ep.id}`, u.id);
-  return c.json({ ok: true, version: sp.version + 1, scenes: parsed.scenes.length, characters: parsed.characters, conflicts });
+  const r = await saveScreenplayVersion(c.env, { project, ep, sp, body: input.body, userId: u.id, username: u.username, note: input.note || (input.source === 'ai' ? 'AI Writer draft' : 'edited') });
+  if (r.unchanged) return c.json({ ok: true, unchanged: true, conflicts: [] });
+  return c.json({ ok: true, version: r.version, scenes: r.scenes, characters: r.characters, conflicts: r.conflicts });
 });
 
 film.post('/episodes/:id/screenplay/generate', async (c) => {

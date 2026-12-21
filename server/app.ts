@@ -13,6 +13,7 @@ import { worker } from './routes/worker';
 import { admin } from './routes/admin';
 import { legal, TERMS } from './routes/legal';
 import { community } from './routes/community';
+import { chat } from './routes/chat';
 
 export const app = new Hono<AppEnv>().basePath('/api');
 
@@ -47,6 +48,7 @@ app.use('/admin/*', requireAuth);
 app.use('/legal/*', requireAuth);
 app.use('/community/*', requireAuth);
 app.use('/account/*', requireAuth);
+app.use('/chat/*', requireAuth);
 
 app.route('/me', profile);
 app.route('/film', film);
@@ -54,6 +56,7 @@ app.route('/admin', admin);
 app.route('/legal', legal);
 app.route('/community', community);
 app.route('/account', account);
+app.route('/chat', chat);
 
 app.notFound((c) => c.json({ error: 'Not found', code: 'not_found' }, 404));
 app.onError((err, c) => {

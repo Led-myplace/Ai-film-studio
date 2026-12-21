@@ -320,6 +320,155 @@ test('a real render worker renders the scenes, QC runs on real measurements, and
   assert.equal(r.data.infrastructureExpense, null, 'no invented costs without real rates');
 });
 
+/** Reads a Server-Sent Events response into [{event, data}]. Optionally stops (aborts) after `stopAfter` deltas. */
+async function sse(who, path, json, { stopAfter } = {}) {
+  const ctl = new AbortController();
+  const res = await fetch(BASE + '/api' + path, { method: 'POST', signal: ctl.signal, headers: { cookie: who.s.cookie, 'x-csrf-token': who.s.csrf, 'content-type': 'application/json' }, body: JSON.stringify(json) });
+  if (!(res.headers.get('content-type') || '').includes('text/event-stream')) return { status: res.status, data: await res.json(), events: [] };
+  const events = [];
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let deltas = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        const ev = /^event: (.*)$/m.exec(block)?.[1] ?? 'message';
+        const data = JSON.parse(/^data: (.*)$/m.exec(block)?.[1] ?? 'null');
+        events.push({ event: ev, data });
+        if (ev === 'delta' && stopAfter && ++deltas >= stopAfter) {
+          // What the Stop button does: tell the server, then stop reading.
+          const start = events.find((e) => e.event === 'start');
+          const st = await fetch(BASE + `/api/chat/messages/${start.data.assistantId}/stop`, { method: 'POST', headers: { cookie: who.s.cookie, 'x-csrf-token': who.s.csrf, 'content-type': 'application/json' }, body: '{}' });
+          ctl.abort();
+          return { status: res.status, events, stopped: st.status === 200 };
+        }
+      }
+    }
+  } catch (e) { if (e.name !== 'AbortError') throw e; }
+  return { status: res.status, events };
+}
+
+test('chat workspace: streamed assistant, film plan, proposals, edits, stop, regenerate, isolation', { timeout: 120_000 }, async () => {
+  let r = await admin.api('/film/projects', { json: { title: 'Chat film (test)' } });
+  assert.equal(r.status, 200);
+  const pid = r.data.id;
+  r = await admin.api(`/chat/projects/${pid}`);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.messages, []);
+  assert.equal(r.data.plan, null);
+  // Isolation: outsiders cannot see it, and cannot post into another user's project.
+  r = await outsider.api(`/chat/projects/${pid}`);
+  assert.equal(r.status, 404);
+  r = await sse(outsider, `/chat/projects/${pid}/messages`, { content: 'hello there friend' });
+  assert.equal(r.status, 404);
+  // A viewer of a project can read its chat but not write to it.
+  r = await viewer.api(`/chat/projects/${ctx.projectId}`);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.canEdit, false);
+  r = await sse(viewer, `/chat/projects/${ctx.projectId}/messages`, { content: 'make it vertical please' });
+  assert.equal(r.status, 403);
+
+  // Too little to go on: one simple question, no plan.
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'a film' });
+  assert.equal(r.status, 200);
+  let done = r.events.find((e) => e.event === 'done');
+  assert.ok(done, JSON.stringify(r.events.slice(-2)));
+  assert.equal(done.data.message.action, 'question');
+  assert.equal(done.data.plan, null);
+  const deltas = r.events.filter((e) => e.event === 'delta').map((e) => e.data.text).join('');
+  assert.ok(deltas.includes('STUB'), 'reply streamed in pieces');
+  assert.ok(!deltas.includes('<<<ACTION'), 'action marker never shown');
+
+  // A real description: the plan is created and shown before anything is generated.
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'Create a 60-second cinematic perfume advert in Paris at night' });
+  done = r.events.find((e) => e.event === 'done');
+  assert.equal(done.data.message.action, 'plan_created');
+  assert.equal(done.data.plan.version, 1);
+  assert.equal(done.data.plan.data.scenes.length, 3);
+  r = await admin.api(`/film/projects/${pid}/jobs`);
+  assert.equal(r.data.jobs.length, 0, 'no generation job was started by planning');
+
+  // A one-scene edit is a proposal that names only that scene; nothing changes until it is applied.
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'Make the lighting in scene 2 darker' });
+  done = r.events.find((e) => e.event === 'done');
+  const proposalMsg = done.data.message;
+  assert.equal(proposalMsg.action, 'edit_proposed');
+  assert.deepEqual(proposalMsg.proposal.changes.scenesChanged, [2]);
+  assert.deepEqual(proposalMsg.proposal.changes.film, []);
+  r = await admin.api(`/chat/projects/${pid}`);
+  assert.equal(r.data.plan.version, 1, 'not applied yet');
+  r = await admin.api(`/chat/messages/${proposalMsg.id}/apply`, { json: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.plan.version, 2);
+  assert.equal(r.data.plan.data.scenes[1].lighting, 'dark, single candle');
+  assert.equal(r.data.plan.data.scenes[0].lighting, 'golden street lamps', 'other scenes untouched');
+  r = await admin.api(`/chat/messages/${proposalMsg.id}/apply`, { json: {} });
+  assert.equal(r.status, 409, 'a proposal applies once');
+
+  // A stale proposal (plan changed since) is refused.
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'Make the video vertical' });
+  const vertical = r.events.find((e) => e.event === 'done').data.message;
+  assert.deepEqual(vertical.proposal.changes.film, ['aspectRatio']);
+  r = await admin.api(`/chat/projects/${pid}`);
+  const plan2 = r.data.plan;
+  r = await admin.api(`/chat/projects/${pid}/plan`, { method: 'PUT', json: { plan: { ...plan2.data, title: 'Renamed by hand' }, version: plan2.version } });
+  assert.equal(r.status, 200);
+  r = await admin.api(`/chat/projects/${pid}/plan`, { method: 'PUT', json: { plan: plan2.data, version: plan2.version } });
+  assert.equal(r.status, 409, 'old version cannot overwrite a newer one');
+  r = await admin.api(`/chat/messages/${vertical.id}/apply`, { json: {} });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.code, 'stale');
+
+  // Invalid plan from the model: reported, nothing saved.
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'STUB_INVALID please' });
+  done = r.events.find((e) => e.event === 'done');
+  assert.ok(done.data.message.error, 'invalid plan is reported');
+  assert.equal(done.data.plan.data.title, 'Renamed by hand');
+
+  // Regenerate replaces the last answer; edit replaces a prompt and what came after it.
+  r = await sse(admin, `/chat/messages/${done.data.message.id}/regenerate`, {});
+  assert.ok(r.events.find((e) => e.event === 'done'));
+  r = await admin.api(`/chat/projects/${pid}`);
+  const before = r.data.messages.length;
+  const firstUser = r.data.messages.find((m) => m.role === 'user');
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'what music fits?', editOf: firstUser.id });
+  assert.ok(r.events.find((e) => e.event === 'done'));
+  r = await admin.api(`/chat/projects/${pid}`);
+  assert.equal(r.data.messages.length, 2, `edited prompt replaces the rest of the conversation (was ${before})`);
+  assert.equal(r.data.plan.data.title, 'Renamed by hand', 'the saved plan is kept');
+
+  // Stop generation: the partial answer is kept and marked stopped; a duplicate send while busy is refused.
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'STUB_SLOW tell me a long story' }, { stopAfter: 3 });
+  assert.ok(r.stopped);
+  let last;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((ok) => setTimeout(ok, 250));
+    r = await admin.api(`/chat/projects/${pid}`);
+    last = r.data.messages.at(-1);
+    if (last.status !== 'pending') break;
+  }
+  assert.equal(last.status, 'stopped', JSON.stringify(last));
+  // The stopped answer is not continued in the background.
+  await new Promise((ok) => setTimeout(ok, 2500));
+  r = await admin.api(`/chat/projects/${pid}`);
+  assert.equal(r.data.messages.at(-1).status, 'stopped');
+  assert.ok(!r.data.messages.at(-1).content.includes('word199'), 'model call was cancelled');
+
+  // The plan becomes a screenplay the existing pipeline understands.
+  r = await admin.api(`/chat/projects/${pid}/plan/screenplay`, { json: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.scenes, 3);
+  assert.ok(r.data.characters.includes('MAYA'));
+  r = await admin.api(`/film/episodes/${r.data.episodeId}`);
+  assert.equal(r.status, 200);
+});
+
 test('legal: consents, reports, account export and deletion', async () => {
   let r = await viewer.api('/legal/consents', { json: { kind: 'voice_clone', subject: '', agree: true } });
   assert.equal(r.status, 400, 'voice consent must name the person');
