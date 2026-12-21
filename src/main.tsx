@@ -34,6 +34,8 @@ const Legal = lazy(() => import('./pages/Legal'));
 const Admin = lazy(() => import('./pages/Admin'));
 const Invite = lazy(() => import('./pages/Invite'));
 const SettingsPage = lazy(() => import('./pages/Settings'));
+const NewFilm = lazy(() => import('./pages/NewFilm'));
+const FilmWorkspace = lazy(() => import('./pages/FilmWorkspace'));
 
 function Root() {
   const { status, user } = useApp();
@@ -49,6 +51,8 @@ function Root() {
       <Routes>
         <Route element={<AppShell />}>
           <Route index element={<Projects />} />
+          <Route path="new" element={<NewFilm />} />
+          <Route path="films/:id" element={<FilmWorkspace />} />
           <Route path="projects/:id" element={<Project />} />
           <Route path="scenes/:id" element={<Scene />} />
           <Route path="notifications" element={<Notifications />} />

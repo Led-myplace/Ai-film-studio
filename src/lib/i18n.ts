@@ -5,6 +5,7 @@
 import { useApp } from './app-context';
 
 const en = {
+  'nav.newFilm': 'New film', 'nav.myFilms': 'My films', 'nav.recent': 'Recent',
   'nav.projects': 'Projects', 'nav.notifications': 'Notifications', 'nav.community': 'Community', 'nav.legal': 'Consents & legal',
   'nav.admin': 'Administration', 'nav.settings': 'Settings', 'nav.group.studio': 'Studio', 'nav.group.share': 'Share', 'nav.group.system': 'System',
   'app.tagline': 'AI film production', 'common.save': 'Save', 'common.cancel': 'Cancel', 'common.approve': 'Approve', 'common.reject': 'Reject',
@@ -21,6 +22,7 @@ const en = {
 type Key = keyof typeof en;
 
 const hi: Partial<Record<Key, string>> = {
+  'nav.newFilm': 'नई फ़िल्म', 'nav.myFilms': 'मेरी फ़िल्में', 'nav.recent': 'हाल की',
   'nav.projects': 'प्रोजेक्ट', 'nav.notifications': 'सूचनाएँ', 'nav.community': 'समुदाय', 'nav.legal': 'सहमति और कानूनी',
   'nav.admin': 'प्रशासन', 'nav.settings': 'सेटिंग्स', 'nav.group.studio': 'स्टूडियो', 'nav.group.share': 'साझा करें', 'nav.group.system': 'सिस्टम',
   'app.tagline': 'एआई फ़िल्म निर्माण', 'common.save': 'सहेजें', 'common.cancel': 'रद्द करें', 'common.approve': 'स्वीकृत करें', 'common.reject': 'अस्वीकार करें',

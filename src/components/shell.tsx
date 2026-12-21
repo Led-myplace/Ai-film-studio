@@ -17,6 +17,14 @@ export function AppShell() {
   const loc = useLocation();
   const nav = useNavigate();
   useEffect(() => setMobileOpen(false), [loc.pathname]);
+  // Recent films for the sidebar (most recently edited first).
+  const [recent, setRecent] = useState<{ id: string; title: string }[]>([]);
+  useEffect(() => {
+    let alive = true;
+    api<{ projects: { id: string; title: string }[] }>('/film/projects').then((r) => alive && setRecent(r.projects.slice(0, 6))).catch(() => {});
+    return () => { alive = false; };
+  }, [loc.pathname]);
+  const workspace = loc.pathname.startsWith('/films/');
   // Real-time-ish notification badge (polls every 20 s while the tab is visible).
   useEffect(() => {
     let alive = true;
@@ -28,7 +36,8 @@ export function AppShell() {
   const layout = {
     welcome: { title: 'AI FILM STUDIO' },
     nav: [
-      { id: 'projects', label: t('nav.projects'), icon: 'Video', path: '/', group: t('nav.group.studio'), hidden: false },
+      { id: 'new-film', label: t('nav.newFilm'), icon: 'Sparkles', path: '/new', group: t('nav.group.studio'), hidden: false },
+      { id: 'projects', label: t('nav.myFilms'), icon: 'Video', path: '/', group: t('nav.group.studio'), hidden: false },
       { id: 'notifications', label: `${t('nav.notifications')}${unread ? ` (${unread})` : ''}`, icon: 'Bell', path: '/notifications', group: t('nav.group.studio'), hidden: false },
       { id: 'community', label: t('nav.community'), icon: 'Users', path: '/community', group: t('nav.group.share'), hidden: false },
       { id: 'legal', label: t('nav.legal'), icon: 'FileText', path: '/legal', group: t('nav.group.share'), hidden: false },
@@ -108,6 +117,20 @@ export function AppShell() {
               </div>
             </div>
           ))}
+          {!compact && recent.length > 0 && (
+            <div>
+              <div className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/80">{t('nav.recent')}</div>
+              <ul className="space-y-0.5">
+                {recent.map((p) => (
+                  <li key={p.id}>
+                    <NavLink to={`/films/${p.id}`} className={({ isActive }) => cn('block truncate rounded-lg px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground', isActive && 'bg-primary/10 text-foreground')} title={p.title}>
+                      {p.title}
+                    </NavLink>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </nav>
 
         <div className={cn('flex items-center gap-1 border-t p-3', compact && 'flex-col')}>
@@ -128,7 +151,7 @@ export function AppShell() {
   };
 
   return (
-    <div className="flex min-h-dvh">
+    <div className={cn('flex', workspace ? 'h-dvh overflow-hidden' : 'min-h-dvh')}>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-foreground">Skip to content</a>
       <aside className={cn('sticky top-0 hidden h-dvh shrink-0 border-r bg-sidebar/80 backdrop-blur-xl transition-[width] duration-200 lg:block', collapsed ? 'w-[76px]' : 'w-64')}>{sidebar(false)}</aside>
       {mobileOpen && (
@@ -137,7 +160,7 @@ export function AppShell() {
           <aside className="absolute inset-y-0 left-0 w-72 border-r bg-sidebar shadow-2xl animate-in slide-in-from-left">{sidebar(true)}</aside>
         </div>
       )}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={cn('flex min-w-0 flex-1 flex-col', workspace && 'min-h-0')}>
         <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b bg-background/70 px-4 backdrop-blur-xl lg:hidden">
           <Button size="icon" variant="ghost" onClick={() => setMobileOpen(true)} aria-label="Open menu"><Menu /></Button>
           <span className="text-sm font-bold">{layout.welcome.title}</span>
@@ -152,7 +175,7 @@ export function AppShell() {
         {user?.status === 'restricted' && (
           <div role="alert" className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs">Your account is restricted by a moderator. You can view your projects and file an appeal under Consents & legal.</div>
         )}
-        <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <main id="main" className={workspace ? 'min-h-0 w-full flex-1' : 'mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8'}>
           <Outlet />
         </main>
       </div>
