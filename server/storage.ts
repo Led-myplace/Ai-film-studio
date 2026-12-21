@@ -66,18 +66,22 @@ export function sniffDocument(buf: ArrayBuffer): 'application/pdf' | 'docx' | nu
   return null;
 }
 
-/** Project-scoped files (p/<projectId>/...). Callers must check project membership first. */
-export async function getProjectFile(env: Env, key: string): Promise<{ data: ArrayBuffer; mime: string } | null> {
+/**
+ * Project-scoped files (p/<projectId>/...). Callers must check project membership first.
+ * R2 files are returned as a stream, so large videos are never loaded whole into the
+ * Function's memory (Pages Functions are capped at 128 MB). Pass `data` straight to a Response.
+ */
+export async function getProjectFile(env: Env, key: string): Promise<{ data: ArrayBuffer | ReadableStream; mime: string; size: number } | null> {
   if (!/^p\/prj_[a-f0-9]+\//.test(key)) return null;
   if (env.FILES) {
     const obj = await env.FILES.get(key);
     if (!obj) return null;
-    return { data: await obj.arrayBuffer(), mime: obj.httpMetadata?.contentType ?? 'application/octet-stream' };
+    return { data: obj.body, mime: obj.httpMetadata?.contentType ?? 'application/octet-stream', size: obj.size };
   }
   const row = await env.DB.prepare('SELECT mime, data FROM blobs WHERE key = ?').bind(key).first<{ mime: string; data: number[] | ArrayBuffer }>();
   if (!row) return null;
   const data = row.data instanceof ArrayBuffer ? row.data : new Uint8Array(row.data).buffer;
-  return { data, mime: row.mime };
+  return { data, mime: row.mime, size: data.byteLength };
 }
 
 /**
@@ -100,4 +104,35 @@ export function sniffMedia(buf: ArrayBuffer, declared: string): string | null {
     return declared;
   }
   return null;
+}
+
+/**
+ * Deletes every stored file of a project (keys under p/<projectId>/) from R2 and from the D1 fallback.
+ * Call before deleting the project's rows so files are not left behind as orphaned storage.
+ */
+export async function deleteProjectFiles(env: Env, projectId: string) {
+  if (!/^prj_[a-f0-9]+$/.test(projectId)) return;
+  const prefix = `p/${projectId}/`;
+  if (env.FILES) {
+    let cursor: string | undefined;
+    do {
+      const page = await env.FILES.list({ prefix, cursor, limit: 1000 });
+      const keys = page.objects.map((o) => o.key);
+      if (keys.length) await env.FILES.delete(keys);
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+  }
+  await env.DB.prepare("DELETE FROM blobs WHERE key LIKE ? ESCAPE '\\'").bind(`${prefix.replace(/[\\%_]/g, (m) => `\\${m}`)}%`).run();
+}
+
+/**
+ * App storage used by the projects a user owns, in bytes: render and export files held by the app
+ * (files kept on a render worker's own disk do not count). This is the number the fair-use storage
+ * limit is checked against and the number shown to the user.
+ */
+export async function storageUsedBytes(env: Env, ownerId: string): Promise<number> {
+  const row = await env.DB.prepare(
+    'SELECT COALESCE(SUM(r.bytes), 0) AS b FROM renders r JOIN projects p ON p.id = r.project_id WHERE p.owner_id = ? AND r.asset_key IS NOT NULL',
+  ).bind(ownerId).first<{ b: number }>();
+  return row?.b ?? 0;
 }

@@ -1,6 +1,6 @@
 # AI FILM STUDIO
 
-A free, open-source AI film production system. You write (or paste) a screenplay; a team of AI departments casts it, plans every scene, directs the performances, scores and mixes it, and a render worker on your own computer turns it into a finished film with subtitles, dual-language audio, posters, trailers and credits. Every step can be approved, rejected, edited, regenerated, locked and restored.
+A free, open-source AI film production system. You write (or paste) a screenplay, or let the AI Writer draft one; a team of production departments casts it, plans every scene, directs the performances, scores and mixes it, and a render worker on your own computer turns it into a finished film with subtitles, dual-language audio, posters, trailers and credits. Every step can be approved, rejected, edited, regenerated, locked and restored.
 
 - Design documents (architecture, department diagram, schema, API, model and licence register, hardware matrix, infrastructure report, testing strategy, security plan, roadmap): [docs/DESIGN.md](docs/DESIGN.md)
 - Deploy guide (free tiers) and render worker setup: [docs/DEPLOY.md](docs/DEPLOY.md)
@@ -11,7 +11,7 @@ A free, open-source AI film production system. You write (or paste) a screenplay
 | Area | Highlights |
 | --- | --- |
 | Story intelligence | Fountain/plain screenplay import, AI Writer, 3-act structure, character arcs, twists, flashbacks, foreshadowing, cliffhangers, plot-hole and continuity checks before anything renders, issues you can fix or dismiss |
-| AI departments | Casting, Assistant Director (schedule), Acting Director, Cinematographer, Production Designer, Costume Designer, Music & Sound, Film Editor, all reporting to the AI Film Director; plans are versioned and lockable |
+| Production departments | Casting, Assistant Director (schedule), Acting Director, Cinematographer, Production Designer, Costume Designer, Music & Sound, Film Editor, all reporting to the Film Director; plans are versioned and lockable. The departments are rule-based code; the language model (NVIDIA API) is used by the AI Writer, the AI script review, AI casting and dialogue translation |
 | Performance | Eyes, blinking, brows, mouth, breathing, hands, head, posture, walking, sit/stand, reactions, pauses, crying, laughter, shock, nervous gestures, per-character acting styles, listener reactions, scene-level performance controller |
 | Continuity | Character identity database (approved designs are never silently replaced), costumes, locations, props, cross-scene continuity checks |
 | Approvals | Approve, reject, edit, regenerate, lock, restore any version; locks are enforced by the API (HTTP 423); storyboard approval is required before rendering |
@@ -31,6 +31,8 @@ Basic functionality is free and never requires payment.
 ## Honest limits
 
 - The built-in renderer makes **animatics**: 2D animated characters on a designed set, cut by the editor's decisions, with real audio. Photorealistic video needs a licensed video model on a GPU worker (see the Model Centre and the hardware matrix in the design document).
+- There is no AI image or video model runner yet. FLUX, Wan 2.2 and LTX-Video are listed in the Model Centre licence register only, and the "AI video" renderer option stays unavailable until a worker reports a real video runner. A GPU alone does not make a worker a video generator.
+- Without an R2 bucket, files over 1.8 MB stay on the render worker's disk and cannot be downloaded from the app.
 - Lip-sync accuracy is not measured by the built-in renderer, so QC reports it as "not run" and the scene shows "incomplete" rather than "pass".
 - AI writing, validation and translation use the NVIDIA API (free key). Without a key the rule-based departments still work and AI features say they are unavailable.
 

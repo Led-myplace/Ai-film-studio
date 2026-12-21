@@ -8,11 +8,11 @@ import { Hono, type Context, type Next } from 'hono';
 import { z } from 'zod';
 import type { Env } from '../env';
 import { aiConfigured } from '../nvidia';
-import { D1_BLOB_LIMIT, getProjectFile, putFile, sniffMedia } from '../storage';
+import { D1_BLOB_LIMIT, getProjectFile, putFile, sniffMedia, storageUsedBytes } from '../storage';
 import { body, fail, newId, now, parse, safeJson, sha256 } from '../util';
 import { translateLines } from '../film/ai';
-import { capabilitiesOf, selectModel, tierOf, type Hardware, type ModelRecord } from '../film/policy';
-import { event, notifyProject, type ProjectRow, type SceneRow } from '../film/repo';
+import { capabilitiesOf, FAIR_USE, selectModel, tierOf, type Hardware, type ModelRecord } from '../film/policy';
+import { aiFairUse, event, notifyProject, type ProjectRow, type SceneRow } from '../film/repo';
 import { loadCast, loadLocations, qcScene, scenePackage } from '../film/service';
 import type { ParsedScene, RenderMeasurements } from '../film/types';
 
@@ -208,6 +208,13 @@ worker.put('/jobs/:id/assets/:name', async (c) => {
   if (buf.byteLength > limit) fail(413, 'File too large for the configured storage.', 'too_large');
   const mime = sniffMedia(buf, declared);
   if (!mime) fail(415, 'File content does not match an accepted media type (checked by content).', 'bad_type');
+  // Fair-use storage limit, counted against the project owner. Over the limit, the worker keeps the file (HTTP 413).
+  const owner = await c.env.DB.prepare('SELECT owner_id FROM projects WHERE id = ?').bind(j.project_id).first<{ owner_id: string }>();
+  if (owner) {
+    const used = await storageUsedBytes(c.env, owner.owner_id);
+    if (used + buf.byteLength > FAIR_USE.storageMbPerUser * 1e6)
+      fail(413, `The project owner's app storage is full (fair-use limit ${FAIR_USE.storageMbPerUser} MB). The file was kept on the render worker. Delete old projects to free space.`, 'storage_quota');
+  }
   const key = `p/${j.project_id}/jobs/${j.id}/${name}`;
   await putFile(c.env, key, j.created_by ?? 'worker', buf, mime);
   return c.json({ key, bytes: buf.byteLength, mime });
@@ -229,6 +236,11 @@ worker.post('/jobs/:id/translate', async (c) => {
   const j = await ownedJob(c);
   const input = parse(z.object({ target: z.string().min(2).max(10), lines: z.array(z.object({ id: z.string().max(40), text: z.string().max(2000) })).max(400) }), await body(c.req));
   if (!aiConfigured(c.env)) fail(503, 'Translation for dual-language audio needs the AI service (NVIDIA_API_KEY).', 'ai_not_configured');
+  // Translation runs for the person who queued the render, so it counts against their AI limit.
+  if (j.created_by) {
+    const limited = await aiFairUse(c.env, j.created_by);
+    if (limited) fail(429, limited, 'rate_limited');
+  }
   const out = await translateLines(c.env, input.lines, input.target);
   await event(c.env, 'translation', { lines: input.lines.length, target: input.target }, { projectId: j.project_id, sceneId: j.scene_id });
   return c.json({ lines: out });

@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { verifyPassword, destroySession } from '../auth';
-import { deleteFile } from '../storage';
+import { deleteFile, deleteProjectFiles, storageUsedBytes } from '../storage';
 import { body, fail, now, parse, safeJson } from '../util';
 import { audit } from '../film/repo';
 import { FAIR_USE } from '../film/policy';
@@ -56,10 +56,7 @@ account.post('/delete-account', async (c) => {
   }
   const { results: keys } = await c.env.DB.prepare('SELECT key FROM blobs WHERE user_id = ?').bind(u.id).all<{ key: string }>();
   const { results: owned } = await c.env.DB.prepare('SELECT id FROM projects WHERE owner_id = ?').bind(u.id).all<{ id: string }>();
-  for (const p of owned) {
-    const { results: files } = await c.env.DB.prepare('SELECT asset_key FROM renders WHERE project_id = ? AND asset_key IS NOT NULL').bind(p.id).all<{ asset_key: string }>();
-    for (const f of files) await deleteFile(c.env, f.asset_key);
-  }
+  for (const p of owned) await deleteProjectFiles(c.env, p.id);
   for (const k of keys) await deleteFile(c.env, k.key);
   await destroySession(c);
   await c.env.DB.batch([
@@ -79,8 +76,8 @@ account.get('/usage', async (c) => {
   const u = c.get('user');
   const db = c.env.DB;
   const projects = await db.prepare('SELECT COUNT(*) AS n FROM projects WHERE owner_id = ?').bind(u.id).first<{ n: number }>();
-  const bytes = await db.prepare('SELECT COALESCE(SUM(r.bytes), 0) AS b FROM renders r JOIN projects p ON p.id = r.project_id WHERE p.owner_id = ?').bind(u.id).first<{ b: number }>();
+  const storageBytes = await storageUsedBytes(c.env, u.id);
   const renders = await db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE created_by = ? AND kind = 'render_scene' AND created_at > ?").bind(u.id, now() - 86400_000).first<{ n: number }>();
   const exportsToday = await db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE created_by = ? AND kind = 'export' AND created_at > ?").bind(u.id, now() - 86400_000).first<{ n: number }>();
-  return c.json({ projects: projects?.n ?? 0, storageBytes: bytes?.b ?? 0, rendersToday: renders?.n ?? 0, exportsToday: exportsToday?.n ?? 0, limits: FAIR_USE });
+  return c.json({ projects: projects?.n ?? 0, storageBytes, rendersToday: renders?.n ?? 0, exportsToday: exportsToday?.n ?? 0, limits: FAIR_USE });
 });

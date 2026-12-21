@@ -159,7 +159,10 @@ test('hardware tiers, capabilities and licence-gated model selection', () => {
   assert.equal(tierOf(gpu), 'T2');
   assert.ok(capabilitiesOf(cpu).includes('animatic'));
   assert.ok(!capabilitiesOf(cpu).includes('video:i2v'));
-  assert.ok(capabilitiesOf(gpu).includes('video:i2v'));
+  // A GPU alone is not a video generator: the capability needs an installed runner.
+  assert.ok(!capabilitiesOf(gpu).includes('video:i2v'));
+  assert.ok(capabilitiesOf({ ...gpu, tools: { ...gpu.tools, videoRunner: true } }).includes('video:i2v'));
+  assert.ok(!capabilitiesOf({ ...cpu, tools: { ...cpu.tools, videoRunner: true } }).includes('video:i2v'));
   const models = [
     { id: 'musicgen', name: 'MusicGen', task: 'music', enabled: true, commercial_use: 'no' as const, licence_verified: true, min_vram_gb: 8, min_ram_gb: 8, runs_on: 'worker' as const, fallback_id: 'synth' },
     { id: 'synth', name: 'Built-in synth', task: 'music', enabled: true, commercial_use: 'yes' as const, licence_verified: true, min_vram_gb: 0, min_ram_gb: 1, runs_on: 'worker' as const },

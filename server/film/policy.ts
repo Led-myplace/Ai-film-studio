@@ -78,7 +78,12 @@ export function capabilitiesOf(hw: Hardware): string[] {
   if (hw.tools.espeak) caps.push('tts:espeak');
   if (hw.tools.whisper) caps.push('asr:whisper');
   if (tier !== 'T0') caps.push('gpu');
-  if (['T2', 'T3', 'T4'].includes(tier)) caps.push('video:i2v', 'image:t2i', 'lipsync');
+  // GPU model capabilities are advertised only when the worker reports an installed runner for them.
+  // A GPU alone does not mean the worker can generate AI video: without a runner it renders animatics.
+  const gpuTier = ['T2', 'T3', 'T4'].includes(tier);
+  if (gpuTier && hw.tools.videoRunner) caps.push('video:i2v');
+  if (gpuTier && hw.tools.imageRunner) caps.push('image:t2i');
+  if (gpuTier && hw.tools.lipsyncRunner) caps.push('lipsync');
   return caps;
 }
 

@@ -6,13 +6,24 @@
  */
 import type { Context } from 'hono';
 import type { AppEnv, Env } from '../env';
+import { rateLimit } from '../auth';
 import { fail, newId, now, safeJson } from '../util';
-import { can, type Permission, type Role } from './policy';
+import { can, FAIR_USE, type Permission, type Role } from './policy';
 
 export interface ProjectRow {
   id: string; owner_id: string; title: string; logline: string; genre: string; format: 'film' | 'series'; film_language: string;
   secondary_language: string | null; era: string; commercial: number; visibility: string; status: string; paused: number; settings: string;
   created_at: number; updated_at: number;
+}
+
+/**
+ * Counts one AI (LLM) call against the user's hourly fair-use limit. Every AI call goes through
+ * this, so the limit shown to users is the limit that is enforced. Returns null when allowed,
+ * otherwise a message saying when the user can try again.
+ */
+export async function aiFairUse(env: Env, userId: string): Promise<string | null> {
+  const rl = await rateLimit(env, `ai:${userId}`, FAIR_USE.aiCallsPerHour, 3600_000);
+  return rl.ok ? null : `AI fair-use limit reached (${FAIR_USE.aiCallsPerHour} calls per hour). Try again in ${Math.max(1, Math.ceil(rl.retryAfter / 60))} minutes.`;
 }
 
 export async function roleIn(env: Env, projectId: string, userId: string): Promise<{ project: ProjectRow; role: Role } | null> {

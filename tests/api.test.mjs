@@ -214,6 +214,24 @@ test('render workers: concurrent leasing never hands one job to two workers', as
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.ok(r.data.capabilities.includes('animatic'));
   }
+  // A GPU alone is not an AI video generator: no video runner, no "video:i2v" capability,
+  // and a project set to the AI video renderer is told so instead of queueing a job that never runs.
+  r = await admin.api('/worker/hello', { json: { hardware: { ...HW, gpus: [{ name: 'RTX 3060', vramGb: 12 }] }, version: 'test' }, bearer: tokens[2] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.ok(r.data.capabilities.includes('gpu'));
+  assert.ok(!r.data.capabilities.includes('video:i2v'), 'GPU without a video runner must not advertise AI video');
+  r = await admin.api(`/film/projects/${ctx.projectId}`);
+  assert.equal(r.data.videoAvailable, false);
+  r = await admin.api(`/film/projects/${ctx.projectId}`, { method: 'PATCH', json: { settings: { renderer: 'video' } } });
+  assert.equal(r.status, 200);
+  r = await admin.api(`/film/episodes/${ctx.episodeId}/render`, { json: {} });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.code, 'video_unavailable');
+  r = await admin.api(`/film/projects/${ctx.projectId}/jobs`);
+  assert.equal(r.data.jobs.filter((j) => j.kind === 'render_scene').length, 0, 'no job was queued');
+  r = await admin.api(`/film/projects/${ctx.projectId}`, { method: 'PATCH', json: { settings: { renderer: 'animatic' } } });
+  assert.equal(r.status, 200);
+  r = await admin.api('/worker/hello', { json: { hardware: HW, version: 'test' }, bearer: tokens[2] });
   // The selected TTS for a commercial project must not be the non-commercial XTTS model.
   // Queue both approved scenes, then lease from three workers at once, many times.
   r = await admin.api(`/film/episodes/${ctx.episodeId}/render`, { json: {} });
