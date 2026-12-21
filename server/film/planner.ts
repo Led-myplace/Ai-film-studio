@@ -22,6 +22,8 @@ export const PlanSceneSchema = z.object({
   setting: z.enum(['INT', 'EXT']).catch('EXT'),
   location: z.string().trim().min(1).max(120).catch('LOCATION'),
   timeOfDay: z.string().trim().max(30).catch('DAY'),
+  weather: z.string().trim().max(30).catch(''),
+  props: z.array(z.object({ item: z.string().trim().min(1).max(60), heldBy: z.string().trim().max(60).catch('') })).max(8).catch([]),
   description: z.string().trim().min(1).max(2000),
   cameraAngle: short(200),
   cameraMovement: short(200),
@@ -110,7 +112,7 @@ export function describeChanges(c: PlanChanges): string {
   return parts.length ? `Changes ${parts.join('; ')}.` : 'No change to the plan.';
 }
 
-const PLAN_SHAPE = `{"title":"...","concept":"one or two sentences","genre":"...","durationSec":60,"aspectRatio":"16:9|9:16|1:1|4:3","visualStyle":"...","characters":[{"name":"MAYA","description":"late 20s, ..."}],"voiceover":{"enabled":true,"voice":"warm female narrator"},"music":"overall music direction","scenes":[{"number":1,"title":"...","durationSec":8,"setting":"INT|EXT","location":"PARIS STREET","timeOfDay":"NIGHT","description":"what we see","cameraAngle":"...","cameraMovement":"...","lighting":"...","characters":["MAYA"],"dialogue":[{"character":"MAYA","line":"..."}],"voiceover":"narration for this scene or empty","soundEffects":["..."],"music":"..."}],"assumptions":["defaults you chose because the person did not say"]}`;
+const PLAN_SHAPE = `{"title":"...","concept":"one or two sentences","genre":"...","durationSec":60,"aspectRatio":"16:9|9:16|1:1|4:3","visualStyle":"...","characters":[{"name":"MAYA","description":"late 20s, ..."}],"voiceover":{"enabled":true,"voice":"warm female narrator"},"music":"overall music direction","scenes":[{"number":1,"title":"...","durationSec":8,"setting":"INT|EXT","location":"PARIS STREET","timeOfDay":"NIGHT","weather":"rain or empty","props":[{"item":"red umbrella","heldBy":"MAYA"}],"description":"what we see","cameraAngle":"...","cameraMovement":"...","lighting":"...","characters":["MAYA"],"dialogue":[{"character":"MAYA","line":"..."}],"voiceover":"narration for this scene or empty","soundEffects":["..."],"music":"..."}],"assumptions":["defaults you chose because the person did not say"]}`;
 
 export function assistantMessages(input: {
   plan: FilmPlan | null;
@@ -232,18 +234,27 @@ export function planToFountain(plan: FilmPlan): string {
     const intros = present.filter((n) => !introduced.has(n));
     let action = oneLine(s.description);
     if (intros.length) {
-      action += ' ' + intros.map((n) => `${n}${desc.get(n) ? ` (${oneLine(desc.get(n)!).slice(0, 160)})` : ''} is here.`).join(' ');
+      action += ' ' + intros.map((n) => `${n}${desc.get(n) ? ` (${oneLine(desc.get(n)!).slice(0, 160).replace(/[()]/g, '')})` : ''}.`).join(' ');
       intros.forEach((n) => introduced.add(n));
     }
     out.push(action, '');
+    // Weather and props become production notes: the renderer draws rain, and continuity tracks props.
+    if (s.weather && !/^(clear|none|sunny)$/i.test(s.weather)) out.push(`[[WEATHER: ${oneLine(s.weather).toLowerCase().replace(/[\]\[]/g, '')}]]`);
+    for (const pr of s.props) {
+      const item = oneLine(pr.item).toLowerCase().replace(/[\]\[:]/g, '');
+      out.push(pr.heldBy ? `[[PROP: ${item} held by ${nameOf(pr.heldBy)}]]` : `[[PROP: ${item} enters]]`);
+    }
+    if (s.weather || s.props.length) out.push('');
+    // Camera, lighting, sound and music are production notes, not action lines, so they do not add
+    // screen time to the scene (action lines are timed by their word count).
+    const note = (tag: string, v: string) => (v ? `[[${tag}: ${oneLine(v).replace(/[\]\[]/g, '')}]]` : '');
     const notes = [
-      s.cameraAngle && `Camera: ${oneLine(s.cameraAngle)}`,
-      s.cameraMovement && `Movement: ${oneLine(s.cameraMovement)}`,
-      s.lighting && `Lighting: ${oneLine(s.lighting)}`,
-      s.soundEffects.length ? `We hear ${s.soundEffects.map(oneLine).join(', ')}.` : '',
-      (s.music || plan.music) && `Music: ${oneLine(s.music || plan.music)}`,
+      note('CAMERA', [s.cameraAngle, s.cameraMovement].filter(Boolean).join(', ')),
+      note('LIGHTING', s.lighting),
+      note('SOUND', s.soundEffects.join(', ')),
+      note('MUSIC', s.music || plan.music),
     ].filter(Boolean);
-    if (notes.length) out.push(notes.join('. ').replace(/\.\./g, '.'), '');
+    if (notes.length) out.push(...notes, '');
     for (const d of s.dialogue) out.push(nameOf(d.character), oneLine(d.line), '');
     if (s.voiceover.trim()) out.push('NARRATOR (V.O.)', oneLine(s.voiceover), '');
   }

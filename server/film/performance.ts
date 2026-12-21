@@ -130,7 +130,13 @@ function bodyChange(text: string, name: string): string | null {
 
 export function planPerformance(input: PerformanceInput): PerformancePlan {
   const { scene } = input;
-  const cast = scene.characters;
+  // Voice-only characters (every line V.O. or O.S. and never seen in an action line, like a narrator)
+  // are heard but not on screen, so they are not performers in the frame.
+  const voiceOnly = (c: string) => {
+    const lines = scene.beats.filter((b) => b.kind === 'dialogue' && b.character === c);
+    return lines.length > 0 && lines.every((b) => b.extension === 'V.O.' || b.extension === 'O.S.') && !scene.beats.some((b) => b.kind === 'action' && b.mentions?.includes(c));
+  };
+  const cast = scene.characters.filter((c) => !voiceOnly(c));
   const state = new Map<string, { e: Emotion; i: number; posture: string }>();
   for (const c of cast) state.set(c, { e: input.carryIn?.[c] ?? 'neutral', i: 0.3, posture: postureFromScene(scene, c) });
 

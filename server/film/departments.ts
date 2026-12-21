@@ -134,7 +134,9 @@ export function shotList(scene: ParsedScene, perf: PerformancePlan, cont: SceneC
   });
   // 180-degree rule: the first two speakers keep their screen sides for the whole scene.
   const sides = new Map<string, 'left' | 'right'>();
-  scene.speakers.slice(0, 2).forEach((c, i) => sides.set(c, i === 0 ? 'left' : 'right'));
+  // Who is on screen: a voice-only narrator has no performance and is never framed.
+  const onScreen = scene.characters.filter((c) => perf.beats.some((b) => b.characters.some((x) => x.character === c)));
+  scene.speakers.filter((c) => onScreen.includes(c)).slice(0, 2).forEach((c, i) => sides.set(c, i === 0 ? 'left' : 'right'));
   const sideOf = (c?: string) => (c ? sides.get(c) ?? 'center' : 'center');
   const push = (s: Omit<Shot, 'idx'>) => shots.push({ idx: shots.length, ...s });
 
@@ -142,7 +144,7 @@ export function shotList(scene: ParsedScene, perf: PerformancePlan, cont: SceneC
   const firstMs = perf.beats[0]?.endMs ?? 3000;
   push({
     beatFrom: 0, beatTo: 0, size: scene.interior === 'EXT' ? 'EWS' : 'WS', angle: scene.interior === 'EXT' ? 'high' : 'eye', move: scene.interior === 'EXT' ? 'crane' : 'dolly_in',
-    lensMm: 24, depthOfField: 'deep', subject: scene.characters, side: 'center', composition: 'establish geography; rule of thirds, horizon on upper third',
+    lensMm: 24, depthOfField: 'deep', subject: onScreen, side: 'center', composition: 'establish geography; rule of thirds, horizon on upper third',
     lighting: light(0.3), durationMs: Math.min(Math.max(2500, firstMs), 5000), purpose: 'Establish location, time of day and who is present',
   });
 
@@ -151,8 +153,9 @@ export function shotList(scene: ParsedScene, perf: PerformancePlan, cont: SceneC
     const peak = Math.max(0, ...pb.characters.map((c) => c.intensity));
     const dur = Math.max(800, pb.endMs - pb.startMs + pb.pauseBeforeMs);
     if (pb.beat === 0 && shots.length === 1 && !pb.speaker) continue; // covered by establishing shot
-    if (pb.speaker) {
-      const sp = pb.characters.find((c) => c.character === pb.speaker)!;
+    // A voice-only speaker (a narrator) is not on screen, so the beat is covered like an action beat.
+    const sp = pb.speaker ? pb.characters.find((c) => c.character === pb.speaker) : undefined;
+    if (pb.speaker && sp) {
       const size: ShotSize = sp.intensity >= 0.85 ? 'CU' : sp.intensity >= 0.6 ? 'MCU' : pb.addressee && scene.speakers.length >= 2 ? 'OTS' : 'MS';
       const move: CameraMove = sp.intensity >= 0.75 ? 'push_in' : sp.emotion === 'nervous' || sp.emotion === 'terrified' ? 'handheld' : 'static';
       push({
@@ -180,11 +183,11 @@ export function shotList(scene: ParsedScene, perf: PerformancePlan, cont: SceneC
       if (propAnn && propAnn.type === 'prop') {
         push({ beatFrom: pb.beat, beatTo: pb.beat, size: 'INSERT', angle: 'high', move: 'static', lensMm: 100, depthOfField: 'shallow', subject: [], focus: `object:${propAnn.prop}`, side: 'center', composition: `insert on the ${propAnn.prop}`, lighting: light(peak), durationMs: Math.min(dur, 2500), purpose: `Continuity: ${propAnn.prop} ${propAnn.change}` });
       } else if (pb.pauseBeforeMs && lastSpeaker) {
-        push({ beatFrom: pb.beat, beatTo: pb.beat, size: 'TWO', angle: 'eye', move: 'static', lensMm: 35, depthOfField: 'medium', subject: scene.characters.slice(0, 3), side: 'center', composition: 'hold on the silence; both faces readable', lighting: light(peak), durationMs: Math.max(dur, pb.pauseBeforeMs), purpose: 'Emotional pause' });
+        push({ beatFrom: pb.beat, beatTo: pb.beat, size: 'TWO', angle: 'eye', move: 'static', lensMm: 35, depthOfField: 'medium', subject: onScreen.slice(0, 3), side: 'center', composition: 'hold on the silence; both faces readable', lighting: light(peak), durationMs: Math.max(dur, pb.pauseBeforeMs), purpose: 'Emotional pause' });
       } else {
         push({
           beatFrom: pb.beat, beatTo: pb.beat, size: moving ? 'WS' : 'TWO', angle: 'eye', move: moving ? 'track' : 'static', lensMm: moving ? 28 : 35, depthOfField: moving ? 'deep' : 'medium',
-          subject: beat?.mentions?.length ? beat.mentions : scene.characters, side: 'center', composition: moving ? 'track with movement, lead room ahead' : 'balanced two-shot', lighting: light(peak), durationMs: dur, purpose: 'Action',
+          subject: beat?.mentions?.length ? beat.mentions : onScreen, side: 'center', composition: moving ? 'track with movement, lead room ahead' : 'balanced two-shot', lighting: light(peak), durationMs: dur, purpose: 'Action',
         });
       }
     }

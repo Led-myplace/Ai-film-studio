@@ -13,7 +13,7 @@ const RAW = {
   title: 'Paris Night (test)', concept: 'A woman walks through Paris at night.', genre: 'advertisement', durationSec: 999, aspectRatio: '16:9',
   visualStyle: 'golden light', characters: [{ name: 'Maya', description: 'late 20s, elegant' }], voiceover: { enabled: true, voice: 'warm' }, music: 'strings',
   scenes: [
-    { number: 2, title: 'Bridge', durationSec: 10, setting: 'EXT', location: 'Pont Neuf', timeOfDay: 'NIGHT', description: 'Maya stops on the bridge.', cameraAngle: 'wide', cameraMovement: 'crane up', lighting: 'golden', characters: ['MAYA'], dialogue: [{ character: 'MAYA', line: 'Tonight is mine.' }], voiceover: '', soundEffects: ['river'], music: '' },
+    { number: 2, title: 'Bridge', durationSec: 10, setting: 'EXT', location: 'Pont Neuf', timeOfDay: 'NIGHT', weather: 'rain', props: [{ item: 'red umbrella', heldBy: 'Maya' }], description: 'Maya stops on the bridge.', cameraAngle: 'wide', cameraMovement: 'crane up', lighting: 'golden', characters: ['MAYA'], dialogue: [{ character: 'MAYA', line: 'Tonight is mine.' }], voiceover: '', soundEffects: ['river'], music: '' },
     { number: 1, title: 'Street', durationSec: 8, setting: 'EXT', location: 'Paris street', timeOfDay: 'NIGHT', description: 'Rain on cobblestones.', cameraAngle: 'low', cameraMovement: 'dolly', lighting: 'street lamps', characters: ['Maya'], dialogue: [], voiceover: 'Some nights stay with you.', soundEffects: ['footsteps'], music: 'soft piano' },
   ],
 };
@@ -38,6 +38,8 @@ test('a plan becomes a screenplay the existing parser understands', () => {
   assert.equal(sp.scenes[0].timeOfDay, 'NIGHT');
   assert.ok(sp.characters.includes('MAYA'));
   assert.ok(sp.characters.includes('NARRATOR'), 'voiceover becomes a narrator voice');
+  assert.equal(sp.scenes[1].weather, 'rain', 'weather reaches the renderer');
+  assert.equal(sp.scenes[0].weather, undefined);
   const lines = sp.scenes[1].beats.filter((b) => b.kind === 'dialogue');
   assert.equal(lines[0].character, 'MAYA');
   assert.equal(lines[0].text, 'Tonight is mine.');
@@ -74,4 +76,22 @@ test('invalid actions are rejected; a full new plan over an existing one becomes
   const over = readAction(JSON.stringify({ action: 'create_plan', plan: { ...RAW, title: 'Other' } }), p, extractJson);
   assert.ok(over.ok && over.action.action === 'edit_plan', 'never silently replaces an existing plan');
   assert.ok(readAction('', p, extractJson).ok);
+});
+
+test('a voiceover narrator is heard but not drawn on screen', async () => {
+  const { planPerformance } = await import('../../server/film/performance.ts');
+  const p = parsePlan(RAW)!;
+  const sp = parseFountain(planToFountain(p));
+  const scene = sp.scenes[0]; // has NARRATOR (V.O.)
+  assert.ok(scene.speakers.includes('NARRATOR'));
+  const perf = planPerformance({ scene, identities: {} });
+  const onScreen = new Set(perf.beats.flatMap((b) => b.characters.map((c) => c.character)));
+  assert.ok(!onScreen.has('NARRATOR'), 'narrator is not a figure in the frame');
+  assert.ok(onScreen.has('MAYA'));
+  assert.ok(perf.beats.some((b) => b.speaker === 'NARRATOR' && b.line), 'narration is still spoken');
+  // The cinematographer covers narration without framing the narrator (this used to throw).
+  const { shotList } = await import('../../server/film/departments.ts');
+  const shots = shotList(scene, perf, { envIn: { timeOfDay: 'NIGHT', lighting: '' } } as never);
+  assert.ok(shots.length > 0);
+  assert.ok(shots.every((s) => !s.subject.includes('NARRATOR')), 'no shot is framed on the narrator');
 });

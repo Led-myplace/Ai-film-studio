@@ -79,6 +79,21 @@ function drawSet(c, design, env) {
 }
 
 /** Draws one character at world position, following its CharacterPerformance at time t. */
+const COLOR_WORDS = { red: [200, 30, 40], blue: [40, 80, 190], yellow: [230, 190, 40], green: [40, 140, 70], black: [30, 30, 34], white: [235, 235, 235], pink: [230, 110, 160], purple: [120, 60, 160] };
+function drawUmbrella(c, h, name) {
+  const word = Object.keys(COLOR_WORDS).find((w) => new RegExp(`\\b${w}\\b`, 'i').test(name));
+  const col = word ? COLOR_WORDS[word] : [40, 40, 50];
+  const r = h.headR * 3.2;
+  const cy = h.headY - h.headR * 2.4;
+  const pts = [];
+  for (let i = 0; i <= 24; i++) { const a = Math.PI + (i / 24) * Math.PI; pts.push([h.headX + Math.cos(a) * r, cy + Math.sin(a) * r * 0.55]); }
+  for (let i = 6; i >= 0; i--) { const x = h.headX - r + (i / 6) * 2 * r; pts.push([x, cy + (i % 2 ? r * 0.06 : 0)]); }
+  // The shaft runs beside the face down to the hand, not across it.
+  c.line(h.headX + h.headR * 1.15, cy, h.headX + h.headR * 1.3, h.shoulderY + h.headR * 0.8, Math.max(2, h.headR * 0.12), [60, 50, 45]);
+  c.polygon(pts, col);
+  c.polygon(pts.slice(0, 13).map(([x, y]) => [x, y]).concat([[h.headX, cy]]), shade(col, 1.15), 0.35);
+}
+
 function drawCharacter(c, ch, perf, x, floorY, t, opts) {
   const id = ch.identity ?? {};
   const cos = ch.costume ?? {};
@@ -262,7 +277,8 @@ export async function renderAnimatic({ pkg, cast, tl, lines, width, height, fps,
   const env = pkg.design.envIn;
   const design = pkg.design.design;
   const allChars = [...new Set(scenePerf.beats.flatMap((b) => b.characters.map((c) => c.character)))];
-  const speakersOrder = [...new Set(scenePerf.beats.filter((b) => b.speaker).map((b) => b.speaker))];
+  // Voice-only speakers (a narrator) are heard, not drawn, so they never join the on-screen order.
+  const speakersOrder = [...new Set(scenePerf.beats.filter((b) => b.speaker && allChars.includes(b.speaker)).map((b) => b.speaker))];
   const order = [...speakersOrder, ...allChars.filter((c) => !speakersOrder.includes(c))];
   const W = width;
   const H = height;
@@ -302,6 +318,11 @@ export async function renderAnimatic({ pkg, cast, tl, lines, width, height, fps,
       const mouthOpen = line ? line.env[Math.min(line.env.length - 1, Math.floor(((t - line.startMs) / 1000) * fps))] ?? 0 : 0;
       const target = cp?.gazeTarget && xs[cp.gazeTarget] !== undefined ? xs[cp.gazeTarget] - xs[name] : 0;
       heads[name] = drawCharacter(world, cast[name] ?? {}, cp, xs[name], floorY, t, { speaking: Boolean(line), mouthOpen, gazeX: target, gazeDown: cp?.gazeTarget === 'down', gestureRate: cast[name]?.identity?.acting?.gestureRate, facing: target >= 0 ? 1 : -1 });
+    }
+    // Held umbrellas are drawn open over the holder's head, so a rain scene reads as it is written.
+    for (const pr of env.props ?? []) {
+      const h = pr.present && pr.holder ? heads[pr.holder] : null;
+      if (h && /umbrella/i.test(pr.prop ?? '')) drawUmbrella(world, h, pr.prop);
     }
     if (rain) for (let i = 0; i < 140; i++) { const rx = ((i * 97 + t * 0.9) % W); const ry = ((i * 53 + t * 1.6) % H); world.line(rx, ry, rx - 3, ry + 12, 1, [190, 200, 230], 0.5); }
 
