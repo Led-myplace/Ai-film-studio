@@ -1,0 +1,176 @@
+"""Writes the script with a language model that runs on this computer."""
+import json
+import re
+
+import httpx
+
+from . import config, models, services
+
+MODEL = 'promptreel-writer'
+MOODS = ['calm', 'happy', 'epic', 'sad', 'tense']
+SOUNDS = ['none', 'rain', 'wind', 'sea', 'birds', 'fire', 'city']
+WORDS_PER_SECOND = 2.45
+
+
+def ensure_model() -> None:
+    if not models.installed('writer'):
+        raise services.NotInstalled('The script-writing model is not installed. Please run the installer again.')
+    services.start('ollama')
+    with httpx.Client(base_url=services.OLLAMA_URL, timeout=600) as c:
+        if any(m['name'].startswith(MODEL) for m in c.get('/api/tags').json().get('models', [])):
+            return
+        f = models.CATALOG['writer']['files'][0]
+        digest = 'sha256:' + _sha(f['to'])
+        if c.head(f'/api/blobs/{digest}').status_code != 200:
+            with open(f['to'], 'rb') as fh:
+                c.post(f'/api/blobs/{digest}', content=iter(lambda: fh.read(1 << 22), b'')).raise_for_status()
+        c.post('/api/create', json={'model': MODEL, 'files': {f['to'].name: digest}, 'stream': False, 'template': _TEMPLATE, 'parameters': {'stop': ['<|im_end|>', '<|im_start|>']}}).raise_for_status()
+
+
+# Qwen3's chat format with its thinking step already closed, so it answers straight away.
+_TEMPLATE = '''{{- if .System }}<|im_start|>system
+{{ .System }}<|im_end|>
+{{ end }}<|im_start|>user
+{{ .Prompt }}<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+'''
+
+
+def _sha(path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        while b := f.read(1 << 22):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _ask(system: str, prompt: str, schema: dict, tokens: int) -> dict:
+    r = httpx.post(f'{services.OLLAMA_URL}/api/generate', timeout=1200, json={
+        'model': MODEL, 'system': system, 'prompt': prompt, 'format': schema, 'stream': False, 'keep_alive': 60, 'options': {'temperature': 0.7, 'top_p': 0.8, 'top_k': 20, 'num_predict': tokens, 'num_ctx': 6144}})
+    r.raise_for_status()
+    return json.loads(r.json()['response'])
+
+
+def release() -> None:
+    """Frees the memory for the picture model."""
+    try:
+        httpx.post(f'{services.OLLAMA_URL}/api/generate', json={'model': MODEL, 'keep_alive': 0}, timeout=30)
+    except httpx.HTTPError:
+        pass
+    services.stop('ollama')
+
+
+LOOK = {'type': 'object', 'properties': {'name': {'type': 'string'}, 'look': {'type': 'string'}}, 'required': ['name', 'look']}
+SYSTEM = '''You write short narrated videos that people watch to the end. Write in plain, vivid spoken English.
+For every scene give:
+- narration: the exact words the narrator says. No stage directions, no headings, no emojis, no hashtags.
+- picture: what the camera sees at that moment, in one sentence of 15 to 35 words: who or what is in frame, what they are doing, where, and the light. Describe only visible things. Never ask for written words, letters, logos or split screens in the picture. Refer to a recurring character by their exact name.
+- sound: one background sound that fits, or none.
+In characters, list everyone who appears in more than one scene, with a look of 10 to 20 words: age, build, hair or fur, clothes and colours. The look must not change during the video.'''
+
+
+def _schema(n: int, narration: bool) -> dict:
+    scene = {'picture': {'type': 'string'}, 'sound': {'type': 'string', 'enum': SOUNDS}}
+    if narration:
+        scene = {'narration': {'type': 'string'}, **scene}
+    return {'type': 'object', 'properties': {
+        'title': {'type': 'string'}, 'mood': {'type': 'string', 'enum': MOODS}, 'characters': {'type': 'array', 'items': LOOK, 'maxItems': 4},
+        'scenes': {'type': 'array', 'minItems': n, 'maxItems': n, 'items': {'type': 'object', 'properties': scene, 'required': list(scene)}}},
+        'required': ['title', 'mood', 'characters', 'scenes']}
+
+
+def words(text: str) -> int:
+    return len(text.split())
+
+
+def scene_count(seconds: int) -> int:
+    return max(3, min(18, round(seconds / 5)))
+
+
+def clean(text: str) -> str:
+    text = re.sub(r'[*_#`~]+|\[[^\]]*\]|https?://\S+', ' ', text)
+    text = re.sub(r'[\U0001F000-\U0001FFFF\u2600-\u27BF\uFE0F\u200d]', '', text)
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def write(prompt: str, seconds: int) -> dict:
+    """A plan for a prompt. The length is checked, and rewritten once if the narration is far off."""
+    n, target = scene_count(seconds), round(seconds * WORDS_PER_SECOND)
+    ask = (f'Video idea: """{prompt}"""\n\nWrite a {seconds}-second video with exactly {n} scenes. The whole narration must be about {target} words, so about {round(target / n)} words in each scene. '
+           'Open with a line that makes people stop scrolling. Tell one clear story or idea with a satisfying last line.')
+    best = None
+    for attempt in range(3):
+        plan = _ask(SYSTEM, ask if not best else ask + f'\nYour last draft had {best[1]} words of narration. It must have about {target}.', _schema(n, True), 400 + 130 * n)
+        total = sum(words(s['narration']) for s in plan['scenes'])
+        if all(s['narration'].strip() and s['picture'].strip() for s in plan['scenes']) and (not best or abs(total - target) < abs(best[1] - target)):
+            best = (plan, total)
+        if best and abs(best[1] - target) <= target * 0.2:
+            break
+    if not best:
+        raise RuntimeError('The script writer did not produce a usable script.')
+    return best[0]
+
+
+def split_script(text: str, target: int = 13) -> list[str]:
+    """Cuts a user's own script into scenes at sentence ends, and at commas in very long sentences. Every word is kept."""
+    parts: list[str] = []
+    for s in re.split(r'(?<=[.!?…])["”’\')]*\s+|\n+', clean_lines(text)):
+        s = clean(s)
+        while words(s) > 26:
+            w = s.split()
+            cut = next((i + 1 for i in sorted(range(8, len(w) - 6), key=lambda i: abs(i - len(w) // 2)) if w[i][-1] in ',;:—'), len(w) // 2)
+            parts.append(' '.join(w[:cut]))
+            s = ' '.join(w[cut:])
+        if s:
+            parts.append(s)
+    out: list[str] = []
+    for p in parts:
+        if out and words(out[-1]) + words(p) <= target:
+            out[-1] += ' ' + p
+        else:
+            out.append(p)
+    return out
+
+
+def clean_lines(text: str) -> str:
+    return re.sub(r'[*_#`~]+', ' ', text)
+
+
+def illustrate(script: str) -> dict:
+    """Pictures for a script the user wrote. Their words are read exactly as written."""
+    lines = split_script(script)
+    listed = '\n'.join(f'{i + 1}. {t}' for i, t in enumerate(lines))
+    plan = _ask(SYSTEM, f'The narration is fixed. Do not change it. It has {len(lines)} scenes:\n{listed}\n\nGive a title, and for each scene in order its picture and sound.', _schema(len(lines), False), 400 + 100 * len(lines))
+    for s, t in zip(plan['scenes'], lines, strict=True):
+        s['narration'] = t
+    return plan
+
+
+STYLE = {
+    '3d': 'high quality 3D animated film still, soft rounded character design, expressive faces, detailed materials, warm global illumination, depth of field',
+    'cinematic': 'cinematic film still, dramatic lighting, shallow depth of field, rich colour grade, 35mm lens, highly detailed',
+    'photo': 'realistic photograph, natural light, sharp focus, fine detail, 50mm lens',
+    'anime': 'anime film background and characters, clean line art, cel shading, luminous sky, detailed scenery',
+    'comic': 'bold comic book illustration, thick ink outlines, halftone shading, dynamic composition, vivid flat colours',
+    'watercolor': "children's storybook watercolour painting, soft washes, visible paper texture, gentle colours",
+    'clay': 'handmade clay stop-motion scene, plasticine texture with fingerprints, miniature set, soft studio light',
+    'product': 'premium advertising photograph, studio lighting, clean elegant background, crisp reflections, commercial product photography',
+}
+UNSAFE = re.compile(r'\b(nude|naked|nsfw|topless|lingerie|sexual\w*|erotic\w*|gore|dismember\w*)\b', re.I)
+
+
+def picture_prompt(scene: dict, plan: dict, style: str) -> str:
+    """The style goes first, then the scene, with each named character's look written out so it stays the same."""
+    text = clean(scene['picture'])
+    for ch in plan.get('characters', []):
+        name, look = clean(ch['name']), clean(ch['look']).rstrip('.')
+        if name and look and re.search(rf'\b{re.escape(name)}\b', text, re.I):
+            text = re.sub(rf'\b{re.escape(name)}\b', f'{name} ({look})', text, count=1, flags=re.I)
+    if UNSAFE.search(text):
+        text = UNSAFE.sub('', text) + ', modest, family friendly'
+    return f'{STYLE[style]}. {text}'
