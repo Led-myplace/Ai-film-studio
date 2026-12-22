@@ -26,7 +26,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng
       - name: Install Kokoro (CPU)
         run: |
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install "torch==2.8.0" --index-url https://download.pytorch.org/whl/cpu
           pip install "kokoro>=0.9" soundfile
           python -c "import kokoro, soundfile; print('kokoro ok')"
           echo "Hello from the rain." > /tmp/t.txt

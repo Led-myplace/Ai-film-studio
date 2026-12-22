@@ -1,6 +1,7 @@
 """Kokoro-82M text-to-speech (Apache-2.0) for the AI Film Studio render worker.
 
-Install on the worker:  pip install "kokoro>=0.9" soundfile
+Install on the worker:  pip install "torch==2.8.0" "kokoro>=0.9" soundfile
+(newer torch releases removed torch.jit.script, which spaCy needs for Kokoro English)
 Kokoro downloads its ~330 MB weights from Hugging Face on first use; the worker only runs
 this script after an administrator approved the model download in the Model Centre.
 Usage: kokoro_tts.py --voice af_heart --speed 1.0 --lang en --in line.txt --out line.wav
