@@ -113,7 +113,25 @@ def write(prompt: str, seconds: int) -> dict:
             break
     if not best:
         raise RuntimeError('The script writer did not produce a usable script.')
-    return best[0]
+    return polish(best[0], prompt)
+
+
+EDITOR = '''You are a strict script editor. You get the numbered lines of a short narration that will be read aloud.
+Correct every line that a careful reader would stumble on: things that make no sense (a glow is seen, not heard), wrong word choice, a line that contradicts another, a repeated phrase, clumsy grammar.
+Make the first line a strong hook and the last line a satisfying end. Keep the story, the names, the order, the number of lines, and about the same length for each line. Leave good lines as they are.'''
+
+
+def polish(plan: dict, idea: str) -> dict:
+    """A second reading. A corrected line is used only if its length still fits its scene."""
+    lines = [s['narration'] for s in plan['scenes']]
+    schema = {'type': 'object', 'properties': {'lines': {'type': 'array', 'minItems': len(lines), 'maxItems': len(lines), 'items': {'type': 'string'}}}, 'required': ['lines']}
+    listed = '\n'.join(f'{i + 1}. {t}' for i, t in enumerate(lines))
+    fixed = _ask(EDITOR, f'The idea: {idea}\n\nThe lines:\n{listed}', schema, 200 + 60 * len(lines))['lines']
+    for s, new in zip(plan['scenes'], fixed, strict=True):
+        new = re.sub(r'^\d+[.)]\s*', '', clean(new))
+        if 0.6 <= words(new) / max(1, words(s['narration'])) <= 1.5:
+            s['narration'] = new
+    return plan
 
 
 def split_script(text: str, target: int = 13) -> list[str]:

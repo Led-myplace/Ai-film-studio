@@ -39,6 +39,11 @@ jobs:
       PROMPTREEL_HOME: C:\Promptreel
     steps:
       - uses: actions/checkout@v4
+      - name: Free disk space on this throwaway machine
+        run: |
+          Get-ChildItem C:\ -Directory | Select-Object -ExpandProperty Name
+          foreach ($d in 'C:\Android', 'C:\Program Files (x86)\Android', 'C:\Program Files\dotnet', 'C:\hostedtoolcache\windows\CodeQL', 'C:\Program Files (x86)\Microsoft Visual Studio', 'C:\Program Files\Microsoft Visual Studio') { if (Test-Path $d) { cmd /c rmdir /s /q "$d" } }
+          exit 0
       - name: Install with install.ps1
         run: ./install.ps1 -Local
       - name: Unit tests
