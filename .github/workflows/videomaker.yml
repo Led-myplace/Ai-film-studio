@@ -1,0 +1,75 @@
+name: Video maker
+on:
+  push:
+    branches: [main]
+    paths: ['videomaker/**', '.github/workflows/videomaker.yml']
+  pull_request:
+    paths: ['videomaker/**', '.github/workflows/videomaker.yml']
+concurrency:
+  group: videomaker-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  website:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: videomaker/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: videomaker/web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+  windows:
+    # A real installation on a Windows computer without a graphics card, then one real video.
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell
+        working-directory: videomaker
+    env:
+      PROMPTREEL_HOME: C:\Promptreel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space on this throwaway machine
+        run: |
+          foreach ($d in 'C:\Android', 'C:\hostedtoolcache\windows\CodeQL', 'C:\Miniconda', 'C:\SeleniumWebDrivers', 'C:\Program Files\PostgreSQL', 'C:\Program Files\MongoDB', 'C:\tools', 'C:\ghcup', 'C:\Program Files (x86)\Windows Kits', 'C:\Program Files\dotnet', 'C:\Program Files\Microsoft Visual Studio') {
+            if ((Get-PSDrive C).Free -gt 34GB) { break }
+            if (Test-Path $d) { cmd /c rmdir /s /q "$d"; "$d gone, $([int]((Get-PSDrive C).Free / 1GB)) GB free" }
+          }
+          Get-PSDrive C
+          exit 0
+      - name: Install with install.ps1
+        run: ./install.ps1 -Local
+      - name: Unit tests
+        run: |
+          C:\Promptreel\apps\uv.exe pip install --quiet --python C:\Promptreel\apps\env\Scripts\python.exe pytest
+          cd agent
+          C:\Promptreel\apps\env\Scripts\python.exe -m pytest -q
+      - name: Build the website the way the installer does
+        run: |
+          cd agent
+          C:\Promptreel\apps\env\Scripts\python.exe -c "from promptreel import cloud; t = cloud.Tools(); t.run([t.npm, 'ci']); t.run([t.npm, 'run', 'build']); print(t.wrangler('--version'))"
+      - name: Make a video
+        run: |
+          cd agent
+          C:\Promptreel\apps\env\Scripts\python.exe -m promptreel make "Three surprising facts about why the sea is salty" seconds=15 style=3d
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-video-and-logs
+          path: |
+            C:\Promptreel\videos
+            C:\Promptreel\logs

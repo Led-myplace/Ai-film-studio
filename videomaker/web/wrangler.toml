@@ -1,0 +1,23 @@
+# The installer (agent/cloud.py) fills in the ids for your Cloudflare account while it deploys, then puts this file back.
+# This file, with placeholder ids, is what local development and the tests use.
+# Secrets are never stored here: AGENT_TOKEN and SETUP_CODE are set with `wrangler pages secret put`.
+name = "promptreel"
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "promptreel-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# Finished videos. Workers KV has a free allowance (1 GB) and needs no payment card.
+[[kv_namespaces]]
+binding = "FILES_KV"
+id = "00000000000000000000000000000000"
+
+# Optional: R2 holds more, but Cloudflare asks for a payment card before it can be switched on.
+# When this binding exists the site uses it and ignores KV.
+# [[r2_buckets]]
+# binding = "FILES"
+# bucket_name = "promptreel-files"
