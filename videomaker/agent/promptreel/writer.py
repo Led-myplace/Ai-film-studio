@@ -91,7 +91,7 @@ def words(text: str) -> int:
 
 
 def scene_count(seconds: int) -> int:
-    return max(3, min(18, round(seconds / 5)))
+    return max(3, min(18, round(seconds / 4)))  # short enough for one moving clip each
 
 
 def clean(text: str) -> str:
