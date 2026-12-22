@@ -25,6 +25,11 @@ def available() -> bool:
     return models.installed('motion')
 
 
+def detail() -> str:
+    """The clip size the installer chose for this graphics card."""
+    return config.load().get('motion') or 'small'
+
+
 def graph(picture: str, prompt: str, size: tuple[int, int], frames: int, seed: int) -> dict:
     n = lambda kind, **inputs: {'class_type': kind, 'inputs': inputs}  # noqa: E731
     return {
@@ -60,17 +65,17 @@ def upload(picture: Image.Image, name: str) -> str:
     return r.json()['name']
 
 
-def make(picture: Image.Image, prompt: str, aspect: str, seconds: float, seed: int, out: Path, tick: Callable[[], None] = lambda: None, limit: float = 7200, detail: str | None = None) -> list[Path]:
+def make(picture: Image.Image, prompt: str, aspect: str, seconds: float, seed: int, out: Path, tick: Callable[[], None] = lambda: None, limit: float = 7200, size: str | None = None) -> list[Path]:
     """Clips that together cover `seconds`. Finished clips are kept, so a second try does not repeat them."""
     if not available():
         raise services.NotInstalled('The motion model is not installed. Please run the installer again.')
-    size, made = SIZES[detail or config.load().get('motion') or 'medium'][aspect], []
+    box, made = SIZES[size or detail()][aspect], []
     for i, frames in enumerate(pieces(seconds)):
         f = out.with_name(f'{out.name}-{i}.mp4')
         if not f.exists():
             if i:
                 picture = Image.fromarray(read(made[-1])[-1][:, :, ::-1])
-            data = pictures.run(graph(upload(picture, 'promptreel-start.png'), prompt, size, frames, seed + i), tick, limit)
+            data = pictures.run(graph(upload(picture, 'promptreel-start.png'), prompt, box, frames, seed + i), tick, limit)
             f.with_suffix('.part').write_bytes(data)
             f.with_suffix('.part').replace(f)
             if len(read(f)) < frames - 4:

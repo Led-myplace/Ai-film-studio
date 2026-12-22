@@ -82,10 +82,10 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
         f, p, note = work / f'{i}.png', 20 + round((15 if moving else 55) * i / len(scenes)), f'Making picture {i + 1} of {len(scenes)}'
         report('pictures', p, note)
         if not f.exists():
-            prompt = writer.picture_prompt(s, plan, o['style'])
+            prompt = writer.picture_prompt(s, plan, o['style'], i)
             for attempt in range(2):
                 try:
-                    pictures.make(prompt, o['aspect'], seed + i * 101 + attempt * 7919, Ticker(lambda: report('pictures', p, note))).save(work / 'new.png')  # noqa: B023
+                    pictures.make(prompt, o['aspect'], seed + i * 101 + attempt * 7919, Ticker(lambda: report('pictures', p, note)), start=moving and motion.detail() == 'small').save(work / 'new.png')  # noqa: B023
                     break
                 except (Cancelled, services.NotInstalled):
                     raise
@@ -103,15 +103,15 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
             p, note = 35 + round(41 * i / len(scenes)), f'Making the characters move, scene {i + 1} of {len(scenes)}'
             report('motion', p, note)
             seconds = times[i][1] - times[i][0] + (render.CROSS if i + 1 < len(scenes) else 0)
-            for detail in (None, 'small'):
+            for smaller in (None, 'small'):
                 try:
-                    shots[i].clips = tuple(motion.make(Image.open(work / f'{i}.png').convert('RGB'), writer.motion_prompt(s, plan, o['style']), o['aspect'], seconds, seed + i, work / f'move-{i}{detail or ""}',
-                                                       Ticker(lambda: report('motion', p, note)), detail=detail))  # noqa: B023
+                    shots[i].clips = tuple(motion.make(Image.open(work / f'{i}.png').convert('RGB'), writer.motion_prompt(s, plan, o['style']), o['aspect'], seconds, seed + i, work / f'move-{i}{smaller or ""}',
+                                                       Ticker(lambda: report('motion', p, note)), size=smaller))  # noqa: B023
                     break
                 except (Cancelled, services.NotInstalled):
                     raise
                 except Exception as e:
-                    log.warning('Scene %s did not move (%s): %s', i + 1, detail or 'normal size', e)
+                    log.warning('Scene %s did not move (%s): %s', i + 1, smaller or 'normal size', e)
                     services.stop('comfy')
     moved = sum(bool(s.clips) for s in shots)
     if moved:

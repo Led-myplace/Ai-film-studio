@@ -32,6 +32,7 @@ def test_a_character_looks_the_same_in_each_picture():
     plan = {'characters': [{'name': 'Mira', 'look': 'a girl of ten with short black hair and a yellow raincoat.'}]}
     p = writer.picture_prompt({'picture': 'Mira runs to the pier while Mira laughs'}, plan, 'anime')
     assert p.count('yellow raincoat') == 1 and p.startswith('Anime')
+    assert len({writer.picture_prompt({'picture': 'Mira runs'}, plan, 'anime', i) for i in range(6)}) == 6
     assert 'naked' not in writer.picture_prompt({'picture': 'a naked statue'}, plan, 'photo')
 
 

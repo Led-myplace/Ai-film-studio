@@ -70,7 +70,7 @@ SYSTEM = '''You write short narrated videos that people watch to the end. Write 
 For every scene give:
 - narration: the exact words the narrator says. No stage directions, no headings, no emojis, no hashtags.
 - picture: what the camera sees at that moment, in one sentence of 15 to 35 words: who or what is in frame, what they are doing, where, and the light. Show the main character large and clearly lit, from the knees up or closer, seen from the front or the side, in the middle of doing something. Describe only visible things. Never ask for written words, letters, logos or split screens in the picture. Always call a recurring character by the exact name you gave in characters, never only "a fox" or "the girl".
-- motion: what moves during this scene, in one sentence of 12 to 30 words. Start with the main character and give one large, clear action with the whole body that begins from the picture: walks towards us, turns and looks up, reaches out, jumps, runs. Then what moves around them, such as hair, leaves, rain or light. Never write that something stands still.
+- motion: what moves during this scene, in one sentence of 12 to 30 words. Start with the main character and give one large, clear action with the whole body that begins from the picture: walks towards us, turns and looks up, reaches out, jumps, runs. Then what moves around them, such as hair, leaves, rain or light. The action must be big enough to notice on a phone, so never only a flick or a glance, and never write that something is slow, slight, steady or still.
 - people: true if any human being is visible in the picture, false for scenes with only animals, things or places.
 - sound: one background sound that fits, or none.
 In characters, list the main character first, and anyone else who appears in more than one scene, each with a short name and a look of 10 to 20 words: what they are, age, build, hair or fur, clothes and colours. The look must not change during the video.'''
@@ -188,7 +188,11 @@ HUMAN = re.compile(r'\b(person|people|man|men|woman|women|girls?|boys?|child(ren
 UNSAFE = re.compile(r'\b(nude|naked|nsfw|topless|lingerie|sexual\w*|erotic\w*|gore|dismember\w*)\b', re.I)
 
 
-def picture_prompt(scene: dict, plan: dict, style: str) -> str:
+# The picture models like to repeat one framing, so each scene is given its own.
+SHOTS = ['Eye-level medium shot', 'Low-angle full-body shot from the front', 'Side view full-body shot', 'Close-up shot', 'Three-quarter view from slightly above', 'Full-body shot with a deep background']
+
+
+def picture_prompt(scene: dict, plan: dict, style: str, index: int | None = None) -> str:
     """What the camera sees, between the two halves of the style. Each named character's look is written out so it stays the same."""
     text, known = clean(scene['picture']).rstrip('.'), False
     for ch in plan.get('characters', []):
@@ -200,11 +204,12 @@ def picture_prompt(scene: dict, plan: dict, style: str) -> str:
     kind, how, faces = STYLE[style]
     # Picture models love to add a stranger to an empty scene unless they are told not to.
     empty = not known and not scene.get('people', True) and not HUMAN.search(text)
-    return f"{kind}. {text}. {how}{f', {faces}' if faces and known else ''}.{f' {NOBODY}' if empty else ''}"
+    shot = f' {SHOTS[index % len(SHOTS)]}.' if index is not None else ''
+    return f"{kind}.{shot} {text}. {how}{f', {faces}' if faces and known else ''}.{f' {NOBODY}' if empty else ''}"
 
 
 def motion_prompt(scene: dict, plan: dict, style: str) -> str:
     """The action comes first, because it is what the motion model has to add to the picture."""
     act = clean(scene.get('motion') or '').rstrip('.') or 'The character moves naturally with the whole body, and the surroundings move gently'
     whole = picture_prompt({**scene, 'picture': f"{act}. {clean(scene['picture']).rstrip('.')}"}, plan, style).replace(NOBODY, '')
-    return f'{whole.strip()} Smooth, lively, natural movement.'
+    return f'{whole.strip()} Expressive, energetic movement of the whole body, the character clearly changes position and pose, smooth and natural.'

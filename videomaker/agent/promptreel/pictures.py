@@ -12,6 +12,7 @@ from .writer import NOBODY
 
 SIZES = {
     'quality': {'9:16': (864, 1536), '16:9': (1536, 864), '1:1': (1152, 1152)},
+    'start': {'9:16': (576, 1024), '16:9': (1024, 576), '1:1': (768, 768)},  # quality model, first frame of a small moving clip
     'light': {'9:16': (512, 896), '16:9': (896, 512), '1:1': (640, 640)},
 }
 NEGATIVE = 'text, letters, watermark, logo, signature, frame, border, blurry, low quality, deformed, extra limbs, extra fingers, nude, nsfw'
@@ -85,11 +86,11 @@ def run(work: dict, tick: Callable[[], None], limit: float) -> bytes:
     return data
 
 
-def make(prompt: str, aspect: str, seed: int, tick: Callable[[], None] = lambda: None, limit: float = 1200) -> Image.Image:
+def make(prompt: str, aspect: str, seed: int, tick: Callable[[], None] = lambda: None, limit: float = 1200, start: bool = False) -> Image.Image:
     tier = available()
     if not tier:
         raise services.NotInstalled('No picture model is installed. Please run the installer again.')
-    picture = Image.open(io.BytesIO(run(graph(tier, prompt, SIZES[tier][aspect], seed), tick, limit))).convert('RGB')
+    picture = Image.open(io.BytesIO(run(graph(tier, prompt, SIZES['start' if start and tier == 'quality' else tier][aspect], seed), tick, limit))).convert('RGB')
     lo, hi = zip(*picture.getextrema(), strict=True)
     if max(hi) - min(lo) < 12:
         raise RuntimeError('The picture came out blank.')
