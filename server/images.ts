@@ -12,8 +12,9 @@ const TIMEOUT_MS = 120_000;
 export type Aspect = '16:9' | '9:16' | '1:1' | '4:3';
 const SQUARE: Record<Aspect, [number, number]> = { '16:9': [1024, 1024], '9:16': [1024, 1024], '1:1': [1024, 1024], '4:3': [1024, 1024] };
 /** Models tried in order. FLUX.2 [klein] takes film-friendly sizes; the FLUX.1 endpoints accept 1024x1024 (cropped later). */
-export const IMAGE_MODELS: { id: string; sizes: Record<Aspect, [number, number]>; extra: Record<string, unknown> }[] = [
-  { id: 'black-forest-labs/flux.2-klein-4b', sizes: { '16:9': [1248, 832], '9:16': [832, 1248], '1:1': [1024, 1024], '4:3': [1248, 832] }, extra: { steps: 4 } },
+// FLUX.2 [klein] on NVIDIA rejects a seed (HTTP 422 extra_forbidden), so it is sent without one.
+export const IMAGE_MODELS: { id: string; sizes: Record<Aspect, [number, number]>; extra: Record<string, unknown>; seed?: false }[] = [
+  { id: 'black-forest-labs/flux.2-klein-4b', sizes: { '16:9': [1248, 832], '9:16': [832, 1248], '1:1': [1024, 1024], '4:3': [1248, 832] }, extra: { steps: 4 }, seed: false },
   { id: 'black-forest-labs/flux.1-dev', sizes: SQUARE, extra: { mode: 'base', cfg_scale: 3.5, steps: 30 } },
   { id: 'black-forest-labs/flux.1-schnell', sizes: SQUARE, extra: { steps: 4 } },
 ];
@@ -58,7 +59,7 @@ export async function generateImage(env: Env, input: { prompt: string; aspect: A
         method: 'POST',
         signal: ctrl.signal,
         headers: { authorization: `Bearer ${env.NVIDIA_API_KEY}`, accept: 'application/json', 'content-type': 'application/json' },
-        body: JSON.stringify({ prompt: input.prompt.slice(0, 2000), width, height, seed: input.seed >>> 0, ...m.extra }),
+        body: JSON.stringify({ prompt: input.prompt.slice(0, 2000), width, height, ...(m.seed === false ? {} : { seed: input.seed >>> 0 }), ...m.extra }),
       });
     } catch (e) {
       clearTimeout(timer);
