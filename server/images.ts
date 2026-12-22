@@ -41,7 +41,23 @@ export function imagesConfigured(env: Env) {
   return Boolean(env.NVIDIA_API_KEY && env.NVIDIA_API_KEY.trim());
 }
 
-export async function generateImage(env: Env, input: { prompt: string; aspect: Aspect; seed: number }): Promise<ImageResult> {
+/** Studio and brand names can trip the image service's safety filter; describe the look instead. */
+export function cleanPrompt(p: string) {
+  return p.replace(/\b(pixar|disney|dreamworks|ghibli|illumination)(['’]s)?([- ](like|style|styled))?\b/gi, 'stylised').replace(/\s+/g, ' ').trim();
+}
+
+export async function generateImage(env: Env, input: { prompt: string; aspect: Aspect; seed: number; simplerPrompt?: string }): Promise<ImageResult> {
+  try {
+    return await generateOnce(env, { ...input, prompt: cleanPrompt(input.prompt) });
+  } catch (e) {
+    // A blocked picture is retried once with a plainer description (look, framing and who is in it).
+    const code = (e as { res?: Response }).res?.status;
+    if (code === 422 && input.simplerPrompt && /blocked/.test(await (e as { res: Response }).res.clone().text().catch(() => ''))) return generateOnce(env, { ...input, prompt: cleanPrompt(input.simplerPrompt) });
+    throw e;
+  }
+}
+
+async function generateOnce(env: Env, input: { prompt: string; aspect: Aspect; seed: number }): Promise<ImageResult> {
   if (!imagesConfigured(env)) fail(503, 'AI pictures need the NVIDIA API key (NVIDIA_API_KEY) on the server.', 'ai_not_configured');
   const isStub = base(env) !== DEFAULT_BASE;
   const models = env.NVIDIA_IMAGE_MODEL ? IMAGE_MODELS.filter((m) => m.id === env.NVIDIA_IMAGE_MODEL) : IMAGE_MODELS;
@@ -88,4 +104,4 @@ export async function generateImage(env: Env, input: { prompt: string; aspect: A
 }
 
 /** The look of the "3D storybook" renderer, used when the plan names no visual style. */
-export const DEFAULT_STORYBOOK_STYLE = '3D animated feature film still, Pixar-like stylised characters with big expressive eyes, soft global illumination, rich saturated colours, cinematic depth of field, highly detailed, 4k';
+export const DEFAULT_STORYBOOK_STYLE = '3D animated feature film still, stylised cartoon characters with big expressive eyes, soft global illumination, rich saturated colours, cinematic depth of field, highly detailed, 4k';

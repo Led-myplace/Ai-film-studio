@@ -90,7 +90,7 @@ http
       if (model === 'black-forest-labs/flux.2-klein-4b' && 'seed' in p) return send(422, { detail: [{ type: 'extra_forbidden', loc: ['body', 'seed'] }] });
       if (model === 'black-forest-labs/flux.1-schnell' && (p.width !== 1024 || p.height !== 1024)) return send(422, { detail: [{ msg: 'Only 1024x1024 is supported' }] });
       if (!['black-forest-labs/flux.2-klein-4b', 'black-forest-labs/flux.1-schnell'].includes(model)) return send(404, { detail: 'Not found' });
-      if (/STUB_UNSAFE/.test(p.prompt)) return send(200, { artifacts: [{ base64: '', finishReason: 'CONTENT_FILTERED', seed: p.seed }] });
+      if (/STUB_UNSAFE|pixar/i.test(p.prompt)) return send(200, { artifacts: [{ base64: '', finishReason: 'CONTENT_FILTERED', seed: p.seed }] });
       images.push({ model, prompt: p.prompt, width: p.width, height: p.height, seed: p.seed });
       // Small picture (tests only): the worker scales it to the frame.
       const png = placeholderPng(Math.round(p.width / 8), Math.round(p.height / 8), (p.seed >>> 0) % 997);

@@ -38,6 +38,10 @@ jobs:
             code=$(curl -s -o /tmp/img.json -w '%{http_code}' -X POST "https://ai.api.nvidia.com/v1/genai/$m" -H "Authorization: Bearer $NVIDIA_API_KEY" -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"prompt":"a red umbrella in the rain, 3D animated film still","width":1024,"height":1024,"steps":4}')
             echo "$m -> HTTP $code $(head -c 300 /tmp/img.json | grep -v base64 || true)"
           done
+          for p in "a red umbrella in the rain, 3D animated film still" "Pixar-like 3D animated film still of a red umbrella in the rain" "3D animated film still, stylised cartoon characters, a young Indian man in a grey hoodie at a bus stop in the rain, a young woman holds a red umbrella over him"; do
+            curl -s -o /tmp/img.json -X POST "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.2-klein-4b" -H "Authorization: Bearer $NVIDIA_API_KEY" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "{\"prompt\":\"$p\",\"width\":1248,\"height\":832,\"steps\":4}"
+            echo "[$p] -> $(python -c "import json;a=json.load(open('/tmp/img.json')).get('artifacts',[{}])[0];print(a.get('finishReason'), len(a.get('base64') or ''))" 2>&1)"
+          done
       - run: npm ci
       - run: npm run build
       - name: Make the film

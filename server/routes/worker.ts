@@ -253,7 +253,8 @@ worker.post('/jobs/:id/image', async (c) => {
   const head = `${style.slice(0, 260)}. `;
   const room = 800 - head.length - tail.length;
   const shot = input.prompt.length > room ? input.prompt.slice(0, room).replace(/[^.,;]*$/, '').replace(/[.,;\s]+$/, '') : input.prompt;
-  const img = await generateImage(c.env, { prompt: `${head}${shot}${tail}`, aspect: input.aspect, seed: input.seed });
+  const simpler = `${head}${input.prompt.split('. ').slice(0, 2).join('. ').slice(0, room)}${tail}`;
+  const img = await generateImage(c.env, { prompt: `${head}${shot}${tail}`, simplerPrompt: simpler, aspect: input.aspect, seed: input.seed });
   await event(c.env, 'ai_image', { model: img.model, mock: img.mock }, { projectId: j.project_id, sceneId: j.scene_id });
   return c.json(img);
 });
