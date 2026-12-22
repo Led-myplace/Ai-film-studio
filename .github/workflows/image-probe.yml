@@ -1,0 +1,16 @@
+name: Image probe
+# Checks how NVIDIA's hosted FLUX.2 [klein] answers this key (outcomes only, never the key or images).
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-mj3w93]
+    paths: ['tools/image-probe/**', '.github/workflows/image-probe.yml']
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - env: { NVIDIA_API_KEY: '${{ secrets.NVIDIA_API_KEY }}' }
+        run: bash tools/image-probe/probe.sh
