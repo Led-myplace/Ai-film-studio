@@ -8,7 +8,7 @@ import httpx
 import numpy as np
 import pytest
 
-from promptreel import agent, cloud, config, hardware, models, pipeline, render, services, sound, voice, writer
+from promptreel import agent, cloud, config, hardware, models, pictures, pipeline, render, services, sound, voice, writer
 
 
 @pytest.fixture(autouse=True)
@@ -30,8 +30,24 @@ def test_a_script_keeps_every_word_in_order():
 def test_a_character_looks_the_same_in_each_picture():
     plan = {'characters': [{'name': 'Mira', 'look': 'a girl of ten with short black hair and a yellow raincoat.'}]}
     p = writer.picture_prompt({'picture': 'Mira runs to the pier while Mira laughs'}, plan, 'anime')
-    assert p.count('yellow raincoat') == 1 and p.startswith('anime')
+    assert p.count('yellow raincoat') == 1 and p.startswith('Anime')
     assert 'naked' not in writer.picture_prompt({'picture': 'a naked statue'}, plan, 'photo')
+
+
+def test_empty_scenes_stay_empty():
+    lamp = {'picture': 'A lantern hangs from a tree in the rain.', 'people': False}
+    p = writer.picture_prompt(lamp, {}, '3d')
+    assert writer.NOBODY in p and 'eyes' not in p
+    g = pictures.graph('light', p, (512, 512), 1)
+    assert writer.NOBODY not in g['4']['inputs']['text'] and g['5']['inputs']['text'].startswith('person')
+    assert writer.NOBODY not in writer.picture_prompt({**lamp, 'picture': 'A child holds a lantern', 'people': False}, {}, '3d')
+    assert writer.NOBODY not in writer.picture_prompt({'picture': 'A lantern'}, {}, '3d')
+
+
+def test_proofreading_keeps_scenes_the_same_length(monkeypatch):
+    monkeypatch.setattr(writer, '_ask', lambda *a: {'lines': ['1. He saw a soft glow far away.', 'Short.']})
+    plan = writer.polish({'scenes': [{'narration': 'He heard a soft glow far away.'}, {'narration': 'The fox walked all the way home before the morning came.'}]}, 'a fox')
+    assert [s['narration'] for s in plan['scenes']] == ['He saw a soft glow far away.', 'The fox walked all the way home before the morning came.']
 
 
 def test_word_times_cover_the_line():

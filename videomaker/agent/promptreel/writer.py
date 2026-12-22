@@ -70,12 +70,13 @@ SYSTEM = '''You write short narrated videos that people watch to the end. Write 
 For every scene give:
 - narration: the exact words the narrator says. No stage directions, no headings, no emojis, no hashtags.
 - picture: what the camera sees at that moment, in one sentence of 15 to 35 words: who or what is in frame, what they are doing, where, and the light. Describe only visible things. Never ask for written words, letters, logos or split screens in the picture. Refer to a recurring character by their exact name.
+- people: true if any human being is visible in the picture, false for scenes with only animals, things or places.
 - sound: one background sound that fits, or none.
 In characters, list everyone who appears in more than one scene, with a look of 10 to 20 words: age, build, hair or fur, clothes and colours. The look must not change during the video.'''
 
 
 def _schema(n: int, narration: bool) -> dict:
-    scene = {'picture': {'type': 'string'}, 'sound': {'type': 'string', 'enum': SOUNDS}}
+    scene = {'picture': {'type': 'string'}, 'people': {'type': 'boolean'}, 'sound': {'type': 'string', 'enum': SOUNDS}}
     if narration:
         scene = {'narration': {'type': 'string'}, **scene}
     return {'type': 'object', 'properties': {
@@ -163,32 +164,38 @@ def illustrate(script: str) -> dict:
     """Pictures for a script the user wrote. Their words are read exactly as written."""
     lines = split_script(script)
     listed = '\n'.join(f'{i + 1}. {t}' for i, t in enumerate(lines))
-    plan = _ask(SYSTEM, f'The narration is fixed. Do not change it. It has {len(lines)} scenes:\n{listed}\n\nGive a title, and for each scene in order its picture and sound.', _schema(len(lines), False), 400 + 100 * len(lines))
+    plan = _ask(SYSTEM, f'The narration is fixed. Do not change it. It has {len(lines)} scenes:\n{listed}\n\nGive a title, and for each scene in order its picture, people and sound.', _schema(len(lines), False), 400 + 100 * len(lines))
     for s, t in zip(plan['scenes'], lines, strict=True):
         s['narration'] = t
     return plan
 
 
+# For each look: what the picture is, how it is made, and what is added only when somebody is in it.
 STYLE = {
-    '3d': 'high quality 3D animated film still, soft rounded character design, expressive faces, detailed materials, warm global illumination, depth of field',
-    'cinematic': 'cinematic film still, dramatic lighting, shallow depth of field, rich colour grade, 35mm lens, highly detailed',
-    'photo': 'realistic photograph, natural light, sharp focus, fine detail, 50mm lens',
-    'anime': 'anime film background and characters, clean line art, cel shading, luminous sky, detailed scenery',
-    'comic': 'bold comic book illustration, thick ink outlines, halftone shading, dynamic composition, vivid flat colours',
-    'watercolor': "children's storybook watercolour painting, soft washes, visible paper texture, gentle colours",
-    'clay': 'handmade clay stop-motion scene, plasticine texture with fingerprints, miniature set, soft studio light',
-    'product': 'premium advertising photograph, studio lighting, clean elegant background, crisp reflections, commercial product photography',
+    '3d': ('3D animated cartoon film still', 'cute stylised 3D render, soft rounded shapes, detailed materials, warm global illumination, depth of field', 'big expressive eyes'),
+    'cinematic': ('Cinematic film still', 'dramatic lighting, shallow depth of field, rich colour grade, 35mm lens, highly detailed', ''),
+    'photo': ('Realistic photograph', 'natural light, sharp focus, fine detail, 50mm lens', ''),
+    'anime': ('Anime film scene', 'clean line art, cel shading, luminous sky, detailed scenery', ''),
+    'comic': ('Bold comic book illustration', 'thick ink outlines, halftone shading, dynamic composition, vivid flat colours', ''),
+    'watercolor': ("Children's storybook watercolour painting", 'soft washes, visible paper texture, gentle colours', ''),
+    'clay': ('Handmade clay stop-motion scene', 'plasticine texture with fingerprints, miniature set, soft studio light', ''),
+    'product': ('Premium advertising photograph', 'studio lighting, clean elegant background, crisp reflections, commercial product photography', ''),
 }
+NOBODY = 'There are no people in the picture.'
+HUMAN = re.compile(r'\b(person|people|man|men|woman|women|girls?|boys?|child(ren)?|kids?|crowd|family|human|portrait|face|hands?)\b', re.I)
 UNSAFE = re.compile(r'\b(nude|naked|nsfw|topless|lingerie|sexual\w*|erotic\w*|gore|dismember\w*)\b', re.I)
 
 
 def picture_prompt(scene: dict, plan: dict, style: str) -> str:
-    """The style goes first, then the scene, with each named character's look written out so it stays the same."""
-    text = clean(scene['picture'])
+    """What the camera sees, between the two halves of the style. Each named character's look is written out so it stays the same."""
+    text, known = clean(scene['picture']).rstrip('.'), False
     for ch in plan.get('characters', []):
         name, look = clean(ch['name']), clean(ch['look']).rstrip('.')
         if name and look and re.search(rf'\b{re.escape(name)}\b', text, re.I):
-            text = re.sub(rf'\b{re.escape(name)}\b', f'{name} ({look})', text, count=1, flags=re.I)
+            text, known = re.sub(rf'\b{re.escape(name)}\b', lambda m: f'{m[0]} ({look})', text, count=1, flags=re.I), True  # noqa: B023
     if UNSAFE.search(text):
         text = UNSAFE.sub('', text) + ', modest, family friendly'
-    return f'{STYLE[style]}. {text}'
+    kind, how, faces = STYLE[style]
+    # Picture models love to add a stranger to an empty scene unless they are told not to.
+    empty = not known and not scene.get('people', True) and not HUMAN.search(text)
+    return f"{kind}. {text}. {how}{f', {faces}' if faces and known else ''}.{f' {NOBODY}' if empty else ''}"
