@@ -48,7 +48,7 @@ def pieces(seconds: float) -> list[int]:
     """How many frames each clip needs. A long scene is made as several clips, each starting where the last one ended."""
     need = math.ceil(seconds * FPS) + 1
     n = max(1, math.ceil(need / LONGEST))
-    return [min(LONGEST, 4 * math.ceil((need / n) / 4) + 1)] * n
+    return [min(LONGEST, 4 * math.ceil((need / n - 1) / 4) + 1)] * n
 
 
 def upload(picture: Image.Image, name: str) -> str:

@@ -26,7 +26,7 @@ After that, **start.bat** starts it, or let it start with Windows. The page http
 | | Basic pictures | High-quality pictures |
 | --- | --- | --- |
 | Model | DreamShaper 8 with LCM | Z-Image Turbo |
-| Graphics card | 4 GB NVIDIA or AMD, or none | NVIDIA or AMD with 8 GB |
+| Graphics card | 4 GB NVIDIA or AMD, or none | NVIDIA or AMD with 8 GB, or 6 GB with 32 GB of memory |
 | Memory | 8 GB (16 GB is better) | 16 GB |
 | Disk during install | about 29 GB | about 39 GB |
 

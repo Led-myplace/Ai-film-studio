@@ -102,7 +102,7 @@ def test_a_moving_clip_plays_in_the_film(home):
     assert abs(render.inspect(home / 'm.mp4')['seconds'] - 2) < 0.1
 
 
-@pytest.mark.parametrize(('name', 'vram', 'ram', 'size'), [('NVIDIA GeForce RTX 2060', 6.0, 31.9, 'medium'), ('NVIDIA GeForce RTX 3060', 12, 32, 'full'), ('NVIDIA GeForce GTX 1650', 4, 16, None)])
+@pytest.mark.parametrize(('name', 'vram', 'ram', 'size'), [('NVIDIA GeForce RTX 2060', 6.0, 31.9, 'small'), ('NVIDIA GeForce RTX 3060', 12, 32, 'full'), ('NVIDIA GeForce GTX 1650', 4, 16, None)])
 def test_motion_suits_the_graphics_card(name, vram, ram, size):
     assert hardware.motion({'gpu': {'maker': 'nvidia', 'name': name, 'vramGb': vram}, 'ramGb': ram}) == size
 
@@ -118,7 +118,8 @@ def test_captions_highlight_the_spoken_word():
 
 @pytest.mark.parametrize('gpu,ram,tier', [
     ({'maker': 'nvidia', 'name': 'NVIDIA GeForce RTX 3060', 'vramGb': 12}, 32, 'quality'), ({'maker': 'nvidia', 'name': 'NVIDIA GeForce RTX 3060', 'vramGb': 12}, 8, 'light'),
-    ({'maker': 'nvidia', 'name': 'NVIDIA GeForce GTX 1650', 'vramGb': 4}, 16, 'light'), ({'maker': 'intel', 'name': 'Intel UHD', 'vramGb': 1}, 16, 'light'), (None, 16, 'light')])
+    ({'maker': 'nvidia', 'name': 'NVIDIA GeForce GTX 1650', 'vramGb': 4}, 16, 'light'), ({'maker': 'intel', 'name': 'Intel UHD', 'vramGb': 1}, 16, 'light'), (None, 16, 'light'),
+    ({'maker': 'nvidia', 'name': 'NVIDIA GeForce RTX 2060', 'vramGb': 6}, 31.9, 'quality'), ({'maker': 'nvidia', 'name': 'NVIDIA GeForce RTX 2060', 'vramGb': 6}, 16, 'light')])
 def test_models_suit_the_computer(gpu, ram, tier):
     assert hardware.tier({'gpu': gpu, 'ramGb': ram}) == tier
 

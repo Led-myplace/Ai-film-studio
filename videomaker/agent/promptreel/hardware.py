@@ -71,11 +71,12 @@ def motion(hw: dict) -> str | None:
     gpu = hw['gpu']
     if not usable_gpu(gpu) or gpu['vramGb'] < 5.5 or hw['ramGb'] < 15:
         return None
-    return 'full' if gpu['vramGb'] >= 11 else 'medium'
+    return 'full' if gpu['vramGb'] >= 11 else 'medium' if gpu['vramGb'] >= 7.5 else 'small'
 
 
 def tier(hw: dict) -> str:
     gpu = hw['gpu']
-    if usable_gpu(gpu) and gpu['vramGb'] >= 7.5 and hw['ramGb'] >= 15:
+    # A 6 GB card can do it too when there is plenty of ordinary memory to hold the part that does not fit.
+    if usable_gpu(gpu) and (gpu['vramGb'] >= 7.5 and hw['ramGb'] >= 15 or gpu['vramGb'] >= 5.5 and hw['ramGb'] >= 30):
         return 'quality'
     return 'light'

@@ -23,7 +23,7 @@ CATALOG: dict[str, dict] = {
         'title': 'Qwen3 4B', 'licence': 'Apache 2.0', 'job': 'Scripts and scene descriptions', 'tiers': ['light', 'quality'], 'files': [
             {'url': f'{HF}/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf', 'to': config.MODELS / 'writer/Qwen3-4B-Q4_K_M.gguf', 'size': 2_500_000_000}]},
     'pictures-quality': {
-        'title': 'Z-Image Turbo', 'licence': 'Apache 2.0', 'job': 'Pictures (graphics card with 8 GB or more)', 'tiers': ['quality'], 'files': [
+        'title': 'Z-Image Turbo', 'licence': 'Apache 2.0', 'job': 'Pictures (high quality)', 'tiers': ['quality'], 'files': [
             {'url': f'{HF}/Comfy-Org/Z-Image-Turbo/resolve/main/split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors', 'to': COMFY / 'diffusion_models/z_image_turbo_int8_convrot.safetensors', 'size': 6_201_001_296},
             {'url': f'{HF}/Comfy-Org/Z-Image-Turbo/resolve/main/split_files/text_encoders/qwen_3_4b_fp8_mixed.safetensors', 'to': COMFY / 'text_encoders/qwen_3_4b_fp8_mixed.safetensors', 'size': 5_631_994_051},
             {'url': f'{HF}/Comfy-Org/Z-Image-Turbo/resolve/main/split_files/vae/ae.safetensors', 'to': COMFY / 'vae/ae.safetensors', 'size': 335_000_000}]},

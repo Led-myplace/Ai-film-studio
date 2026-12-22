@@ -96,19 +96,24 @@ def main(local: bool = False) -> None:
         raise SystemExit('\nThis computer has less than 8 GB of memory, which is not enough to run the AI models.')
     tier = hardware.tier(hw)
     moves = hardware.motion(hw)
+    apps = app_files(hw) if config.WINDOWS else []
+    names = lambda: models.wanted(tier) + (['motion'] if moves else [])  # noqa: E731
+    size = lambda: models.missing_bytes(names()) + sum(a[2] for a in apps)  # noqa: E731
+    room = hw['diskFreeGb'] * 1024 ** 3 - 8e9
+    if tier == 'quality' and moves and size() > room:
+        tier = 'light'  # moving characters are worth more than finer pictures
+        line('  There is not enough free disk space for the high-quality picture model as well, so the smaller one is used.')
     config.save(tier=tier, motion=moves)
-    line('\n  Picture quality: ' + ('high, with Z-Image Turbo.' if tier == 'quality' else 'basic, with DreamShaper 8. The high-quality model needs a graphics card with 8 GB and 16 GB of memory.'))
+    line('\n  Picture quality: ' + ('high, with Z-Image Turbo.' if tier == 'quality' else 'basic, with DreamShaper 8. The high-quality model needs a graphics card with 8 GB (or 6 GB and 32 GB of memory).'))
     if not hardware.usable_gpu(hw['gpu']):
         line('  Without a suitable graphics card the pictures are made by the processor. It works, but one video can take 10 to 40 minutes.')
 
     line('  Movement:        ' + ('characters really move, with Wan 2.2. This needs patience: count on several minutes for each scene.' if moves else 'camera movement over still pictures. Moving characters need a graphics card with 6 GB and 16 GB of memory.'))
 
     line('\nStep 2 of 4: AI programs and models (all free, no accounts)')
-    apps = app_files(hw) if config.WINDOWS else []
-    names = models.wanted(tier) + (['motion'] if moves else [])
-    need = models.missing_bytes(names) + sum(a[2] for a in apps)
+    need = size()
     if need:
-        for n in names:
+        for n in names():
             if not models.installed(n):
                 m = models.CATALOG[n]
                 line(f"  {m['title']:26} {sum(f['size'] for f in m['files']) / 1e9:5.1f} GB   {m['job']}. Licence: {m['licence']}")
@@ -120,7 +125,7 @@ def main(local: bool = False) -> None:
         if not local and not yes(f'\n  Download and install about {need / 1e9:.0f} GB into {config.HOME}?'):
             raise SystemExit('Nothing was installed.')
         install_apps(apps)
-        for n in names:
+        for n in names():
             models.install(n, progress)
     line('  Everything is in place.')
     if local:
@@ -194,7 +199,16 @@ def check(website: bool = True) -> bool:
 
         from . import pictures
         t = time.monotonic()
-        p = pictures.make('a small cat looking at falling snow', '1:1', 1)
+        try:
+            p = pictures.make('a small cat looking at falling snow', '1:1', 1)
+        except Exception as e:
+            if pictures.available() != 'quality':
+                raise
+            line(f'  The high-quality picture model did not run here ({e}). Changing to the smaller one.')
+            services.stop('comfy')
+            models.install('pictures-light', progress)
+            config.save(tier='light')
+            p = pictures.make('a small cat looking at falling snow', '1:1', 1)
         still.append(p)
         services.stop('comfy')
         return f'{p.width} x {p.height} in {time.monotonic() - t:.0f} s, including loading'
