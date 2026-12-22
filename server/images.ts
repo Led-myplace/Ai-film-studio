@@ -9,12 +9,14 @@ import { fail } from './util';
 const DEFAULT_BASE = 'https://ai.api.nvidia.com/v1/genai';
 const TIMEOUT_MS = 120_000;
 
-/** Models tried in order. FLUX.2 [klein] takes film-friendly sizes; FLUX.1 [schnell] only 1024x1024. */
-export const IMAGE_MODELS = [
-  { id: 'black-forest-labs/flux.2-klein-4b', sizes: { '16:9': [1248, 832], '9:16': [832, 1248], '1:1': [1024, 1024], '4:3': [1248, 832] } },
-  { id: 'black-forest-labs/flux.1-schnell', sizes: { '16:9': [1024, 1024], '9:16': [1024, 1024], '1:1': [1024, 1024], '4:3': [1024, 1024] } },
-] as const;
-export type Aspect = keyof (typeof IMAGE_MODELS)[number]['sizes'];
+export type Aspect = '16:9' | '9:16' | '1:1' | '4:3';
+const SQUARE: Record<Aspect, [number, number]> = { '16:9': [1024, 1024], '9:16': [1024, 1024], '1:1': [1024, 1024], '4:3': [1024, 1024] };
+/** Models tried in order. FLUX.2 [klein] takes film-friendly sizes; the FLUX.1 endpoints accept 1024x1024 (cropped later). */
+export const IMAGE_MODELS: { id: string; sizes: Record<Aspect, [number, number]>; extra: Record<string, unknown> }[] = [
+  { id: 'black-forest-labs/flux.2-klein-4b', sizes: { '16:9': [1248, 832], '9:16': [832, 1248], '1:1': [1024, 1024], '4:3': [1248, 832] }, extra: { steps: 4 } },
+  { id: 'black-forest-labs/flux.1-dev', sizes: SQUARE, extra: { mode: 'base', cfg_scale: 3.5, steps: 30 } },
+  { id: 'black-forest-labs/flux.1-schnell', sizes: SQUARE, extra: { steps: 4 } },
+];
 
 export interface ImageResult {
   base64: string;
@@ -42,8 +44,11 @@ export async function generateImage(env: Env, input: { prompt: string; aspect: A
   if (!imagesConfigured(env)) fail(503, 'AI pictures need the NVIDIA API key (NVIDIA_API_KEY) on the server.', 'ai_not_configured');
   const isStub = base(env) !== DEFAULT_BASE;
   const models = env.NVIDIA_IMAGE_MODEL ? IMAGE_MODELS.filter((m) => m.id === env.NVIDIA_IMAGE_MODEL) : IMAGE_MODELS;
+  const errors: string[] = [];
   let lastErr = '';
   for (const m of models.length ? models : IMAGE_MODELS) {
+    if (lastErr) errors.push(lastErr);
+    lastErr = '';
     const [width, height] = m.sizes[input.aspect] ?? m.sizes['16:9'];
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
@@ -53,7 +58,7 @@ export async function generateImage(env: Env, input: { prompt: string; aspect: A
         method: 'POST',
         signal: ctrl.signal,
         headers: { authorization: `Bearer ${env.NVIDIA_API_KEY}`, accept: 'application/json', 'content-type': 'application/json' },
-        body: JSON.stringify({ prompt: input.prompt.slice(0, 2000), width, height, seed: input.seed >>> 0, steps: 4 }),
+        body: JSON.stringify({ prompt: input.prompt.slice(0, 2000), width, height, seed: input.seed >>> 0, ...m.extra }),
       });
     } catch (e) {
       clearTimeout(timer);
@@ -64,7 +69,11 @@ export async function generateImage(env: Env, input: { prompt: string; aspect: A
     if (res.status === 401 || res.status === 403) fail(502, 'NVIDIA refused the API key for image generation. Check NVIDIA_API_KEY.', 'ai_auth');
     if (res.status === 429) fail(429, 'The NVIDIA image service is rate limiting this key. Try again in a minute.', 'rate_limited');
     // 404 "Function not found for account" / 410 retired / 422 size not accepted: try the next model.
-    if (res.status === 404 || res.status === 410 || res.status === 422 || res.status === 400) { lastErr = `${m.id} is not available to this key (HTTP ${res.status})`; continue; }
+    if (res.status === 404 || res.status === 410 || res.status === 422 || res.status === 400) {
+      const detail = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 160);
+      lastErr = `${m.id} is not available to this key (HTTP ${res.status}${detail ? `: ${detail}` : ''})`;
+      continue;
+    }
     if (!res.ok) { lastErr = `the image service failed (HTTP ${res.status})`; continue; }
     const data = (await res.json().catch(() => null)) as { artifacts?: { base64?: string; finishReason?: string; seed?: number; mock?: boolean }[] } | null;
     const a = data?.artifacts?.[0];
@@ -73,7 +82,8 @@ export async function generateImage(env: Env, input: { prompt: string; aspect: A
     const mime = a.base64.startsWith('iVBOR') ? 'image/png' : 'image/jpeg';
     return { base64: a.base64, mime, model: m.id, seed: a.seed ?? input.seed, width, height, mock: isStub && Boolean(a.mock) };
   }
-  fail(502, `AI pictures are unavailable: ${lastErr || 'no image model answered'}.`, 'images_unavailable');
+  if (lastErr) errors.push(lastErr);
+  fail(502, `AI pictures are unavailable: ${errors.join('; ') || 'no image model answered'}.`, 'images_unavailable');
 }
 
 /** The look of the "3D storybook" renderer, used when the plan names no visual style. */

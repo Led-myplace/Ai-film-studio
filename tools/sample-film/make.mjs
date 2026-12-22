@@ -76,12 +76,14 @@ for (const s of ep.scenes) {
   const d = await api(`/film/scenes/${s.id}`);
   const v = d.renders.find((x) => x.kind === 'scene_animatic');
   const m = v?.meta?.measurements ?? {};
-  report.scenes.push({ number: s.number, status: s.status, renderer: m.renderer, durationMs: m.durationMs, pictures: m.pictures, voices: (m.dialogueLines ?? []).map((l) => `${l.character}: ${l.ttsEngine}/${l.voice}${l.synthesized ? '' : ' (FAILED)'}`), warnings: v?.meta?.warnings ?? [], prompts: [] });
+  report.scenes.push({ number: s.number, status: s.status, renderer: m.renderer, durationMs: m.durationMs, pictures: m.pictures, voices: (v?.meta?.dialogue ?? []).map((l) => `${l.character}: ${l.ttsEngine}/${l.voice}${l.synthesized ? '' : ' (FAILED)'}${l.fallbacks ? ` after ${l.fallbacks.map((f) => `${f.engine} failed: ${f.error}`).join('; ')}` : ''}`), warnings: v?.meta?.warnings ?? [], prompts: [] });
 }
 await writeFile(join(outDir, 'report.json'), JSON.stringify(report, null, 2));
 log(JSON.stringify(report, null, 2));
 // DRY_RUN=1 lets a local run against the test stub finish (placeholder pictures, never delivered).
 const bad = report.scenes.filter((s) => s.renderer !== 'storybook-ai-pictures' && !(process.env.DRY_RUN === '1' && s.renderer === 'storybook-mock-pictures'));
+const robotic = report.scenes.flatMap((s) => s.voices).filter((x) => !/: kokoro\//.test(x));
+if (robotic.length && process.env.DRY_RUN !== '1') throw new Error(`lines not voiced by Kokoro: ${robotic.join(' || ')}`);
 if (bad.length) throw new Error(`scenes without real AI pictures: ${bad.map((s) => `${s.number} (${s.renderer}; ${s.warnings.join(' | ')})`).join(', ')}`);
 
 // 4. Export the film (720p, 16:9, burned-in subtitles).

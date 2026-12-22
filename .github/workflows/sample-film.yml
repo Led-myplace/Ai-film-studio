@@ -29,6 +29,15 @@ jobs:
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install "kokoro>=0.9" soundfile
           python -c "import kokoro, soundfile; print('kokoro ok')"
+          echo "Hello from the rain." > /tmp/t.txt
+          python worker/engines/kokoro_tts.py --voice am_michael --in /tmp/t.txt --out /tmp/t.wav && ls -la /tmp/t.wav
+      - name: Which NVIDIA image models this key can use
+        env: { NVIDIA_API_KEY: '${{ secrets.NVIDIA_API_KEY }}' }
+        run: |
+          for m in black-forest-labs/flux.2-klein-4b black-forest-labs/flux.1-dev black-forest-labs/flux.1-schnell stabilityai/stable-diffusion-3-medium; do
+            code=$(curl -s -o /tmp/img.json -w '%{http_code}' -X POST "https://ai.api.nvidia.com/v1/genai/$m" -H "Authorization: Bearer $NVIDIA_API_KEY" -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"prompt":"a red umbrella in the rain, 3D animated film still","width":1024,"height":1024,"seed":1}')
+            echo "$m -> HTTP $code $(head -c 300 /tmp/img.json | grep -v base64 || true)"
+          done
       - run: npm ci
       - run: npm run build
       - name: Make the film
@@ -53,5 +62,6 @@ jobs:
           tail -n 80 wrangler.log > sample-out/server.log 2>/dev/null || true
           grep -v -i "nvapi\|authorization" sample-out/server.log > sample-out/server-clean.log || true
           rm -f sample-out/server.log
-          files=$(ls sample-out/*.mp4 sample-out/*.jpg sample-out/report.json sample-out/worker.log sample-out/server-clean.log 2>/dev/null)
+          files=$(ls sample-out/*.mp4 sample-out/*.jpg sample-out/report.json sample-out/worker.log sample-out/server-clean.log 2>/dev/null || true)
+          [ -n "$files" ] || { echo 'nothing to attach'; exit 0; }
           gh release create "sample-film-${{ github.run_id }}" --draft --title "Sample film (run ${{ github.run_id }})" --notes "Sample render from tools/sample-film. Draft: visible only to collaborators." --target "${{ github.sha }}" $files
