@@ -129,6 +129,7 @@ How to answer: first write a short reply for the person (at most 120 words, plai
 
 PLAN has this shape: ${PLAN_SHAPE}
 Rules: character names in UPPER CASE latin letters; scene durations add up to the film duration; 3 to 12 scenes unless asked otherwise; keep characters, wardrobe and look consistent across scenes; dialogue in the film language (${input.project.language}).
+Pictures: every shot is painted by an AI image model from the plan, so write for it. "visualStyle" is the look of every picture; unless the person asks for another look, use "3D animated feature film, Pixar-like stylised characters, soft global illumination, rich colours, cinematic lighting". Each character "description" says in one line what they look like (species or age, size, colours, clothing, one distinctive feature) and stays the same in every scene. Each scene "description" says in one or two concrete sentences what we see happen. For stories for children, a warm narrator ("voiceover") tells most of the story and characters speak short, simple lines.
 Your reply describes the plan or change in a sentence or two; it does not repeat the whole plan.`;
   const context = input.plan
     ? `Current film plan (JSON):\n${JSON.stringify(input.plan)}`

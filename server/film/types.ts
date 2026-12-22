@@ -382,6 +382,6 @@ export interface RenderMeasurements {
   transcript?: { beat: number; text: string }[]; // from ASR when an ASR model ran
   lipSync?: { method: string; score: number }; // only when a lip-sync evaluator ran
   identity?: { method: string; scores: Record<string, number> }; // only when a face model ran
-  renderer: string; // animatic-cpu | video-gpu
+  renderer: string; // animatic-cpu | storybook-ai-pictures | storybook-mock-pictures | video-gpu
   modelsUsed: { id: string; name: string; licence: string }[];
 }

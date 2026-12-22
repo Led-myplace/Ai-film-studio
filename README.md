@@ -15,6 +15,7 @@ A free, open-source AI film production system. You write (or paste) a screenplay
 | Performance | Eyes, blinking, brows, mouth, breathing, hands, head, posture, walking, sit/stand, reactions, pauses, crying, laughter, shock, nervous gestures, per-character acting styles, listener reactions, scene-level performance controller |
 | Continuity | Character identity database (approved designs are never silently replaced), costumes, locations, props, cross-scene continuity checks |
 | Approvals | Approve, reject, edit, regenerate, lock, restore any version; locks are enforced by the API (HTTP 423); storyboard approval is required before rendering |
+| Renderers | **3D storybook**: one AI picture per shot from NVIDIA's hosted FLUX image models (same server-side key, counts against the AI fair-use limit, cached on the worker so re-renders are free), moved with the cinematographer's planned camera (push-in, pull-out, pan, tilt, crane, drift) and cut to the editor's timeline. **Animatic**: 2D characters drawn in code, works offline |
 | Audio | Dialogue (espeak-ng, Kokoro, Piper; XTTS only with recorded voice consent), generated music, ambience and foley, sidechain ducking, EBU R128 loudness, true-peak limiting, stems, subtitles, dual-language tracks |
 | Export | MP4, MKV, WebM; 16:9, 9:16, 1:1, 4:3, custom; 24/25/30/60 fps; 720p/1080p+; posters, thumbnails, trailers, credits, title cards, soft or burned subtitles, platform presets, stems zip, manifest with AI disclosure |
 | Quality control | 14 checks on real measurements (ffprobe, black/freeze/silence detection, loudness). Checks that could not run are shown as "not run", and a scene never shows "pass" unless every check actually ran |
@@ -30,11 +31,13 @@ Basic functionality is free and never requires payment.
 
 ## Honest limits
 
-- The built-in renderer makes **animatics**: 2D animated characters on a designed set, cut by the editor's decisions, with real audio. Photorealistic video needs a licensed video model on a GPU worker (see the Model Centre and the hardware matrix in the design document).
-- There is no AI image or video model runner yet. FLUX, Wan 2.2 and LTX-Video are listed in the Model Centre licence register only, and the "AI video" renderer option stays unavailable until a worker reports a real video runner. A GPU alone does not make a worker a video generator.
+- The **3D storybook** renderer moves the camera over AI stills: characters do not walk or move their lips. Character looks come from text descriptions, so faces can drift a little between shots. It needs NVIDIA_API_KEY on the server and a worker of this version; some free NVIDIA accounts cannot use FLUX.2, and the server then falls back to FLUX.1 [schnell] (square pictures, cropped). If no picture can be made, the scene is rendered as an animatic and the render says so.
+- The **animatic** renderer draws 2D characters on a designed set, cut by the editor's decisions, with real audio. Real motion needs an AI video model (see the Model Centre and the hardware matrix in the design document).
+- There is no AI video model runner yet. Wan 2.2 and LTX-Video are listed in the Model Centre licence register only, and the "AI video" renderer option stays unavailable until a worker reports a real video runner. A GPU alone does not make a worker a video generator.
 - Without an R2 bucket, files over 1.8 MB stay on the render worker's disk and cannot be downloaded from the app.
 - Lip-sync accuracy is not measured by the built-in renderer, so QC reports it as "not run" and the scene shows "incomplete" rather than "pass".
-- AI writing, validation and translation use the NVIDIA API (free key). Without a key the rule-based departments still work and AI features say they are unavailable.
+- For natural voices install Kokoro on the render worker (`pip install kokoro soundfile`); without it the worker falls back to espeak-ng, which sounds robotic.
+- AI writing, validation, translation and storybook pictures use the NVIDIA API (free key). Without a key the rule-based departments still work and AI features say they are unavailable.
 
 ## Local development
 
@@ -61,7 +64,7 @@ npm run test:worker                   # real renders and exports with ffmpeg
 npm run test:stub &                   # local fake NVIDIA server (tests only)
 # with NVIDIA_BASE_URL=http://127.0.0.1:9911/v1 in .dev.vars:
 npm run db:reset:local && npm run dev:api &
-npm test                              # end-to-end: 10 scenarios incl. concurrent workers and a real render
+npm test                              # end-to-end: 12 scenarios incl. concurrent workers and a real render
 ```
 
 If you change `migrations/*.sql`, run `npm run gen:schema` and commit `server/schema.generated.ts`.

@@ -73,6 +73,8 @@ export function capabilitiesOf(hw: Hardware): string[] {
   const caps: string[] = [];
   const tier = tierOf(hw);
   if (hw.tools.ffmpeg && hw.tools.ffprobe) caps.push('ffmpeg', 'animatic', 'mix', 'export', 'measure');
+  // Older workers do not know the storybook renderer, so it needs the worker to say it does.
+  if (hw.tools.ffmpeg && hw.tools.ffprobe && hw.tools.storybook) caps.push('storybook');
   if (hw.tools.kokoro) caps.push('tts:kokoro');
   if (hw.tools.piper) caps.push('tts:piper');
   if (hw.tools.espeak) caps.push('tts:espeak');

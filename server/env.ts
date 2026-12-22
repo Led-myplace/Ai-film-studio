@@ -7,6 +7,10 @@ export interface Env {
   SETUP_CODE?: string;
   /** Only for local development / automated tests. Never set in production. */
   NVIDIA_BASE_URL?: string;
+  /** Optional: pin one hosted image model (see server/images.ts). */
+  NVIDIA_IMAGE_MODEL?: string;
+  /** Only for local development / automated tests. Never set in production. */
+  NVIDIA_IMAGE_BASE_URL?: string;
 }
 
 export interface SessionUser {

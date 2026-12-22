@@ -3,6 +3,10 @@ export interface FilmTemplate { id: string; title: string; hint: string; prompt:
 
 export const TEMPLATES: FilmTemplate[] = [
   {
+    id: 'kids-3d', title: '3D kids story', hint: '1–2 min, narrated',
+    prompt: 'A 90-second 3D animated story for kids in English: a brave baby elephant gets lost in the jungle and is helped home by a kind little monkey. Pixar-like cute animal characters, bright jungle colours, a warm storyteller narrating, a few short lines from the animals, and a happy ending with a simple lesson about friendship.',
+  },
+  {
     id: 'product-ad', title: 'Product advert', hint: '30–60 s, cinematic',
     prompt: 'Create a 45-second cinematic advertisement for a luxury perfume. A woman walks through Paris at night under golden street lights, with slow dramatic camera moves, emotional music and a calm female voiceover.',
   },

@@ -11,6 +11,7 @@ import { aiConfigured } from '../nvidia';
 import { D1_BLOB_LIMIT, getProjectFile, putFile, sniffMedia, storageUsedBytes } from '../storage';
 import { body, fail, newId, now, parse, safeJson, sha256 } from '../util';
 import { translateLines } from '../film/ai';
+import { DEFAULT_STORYBOOK_STYLE, generateImage, imagesConfigured } from '../images';
 import { capabilitiesOf, FAIR_USE, selectModel, tierOf, type Hardware, type ModelRecord } from '../film/policy';
 import { aiFairUse, event, notifyProject, type ProjectRow, type SceneRow } from '../film/repo';
 import { loadCast, loadLocations, qcScene, scenePackage } from '../film/service';
@@ -230,6 +231,25 @@ worker.get('/assets', async (c) => {
   const f = await getProjectFile(c.env, key);
   if (!f) fail(404, 'Not found.', 'not_found');
   return new Response(f.data, { headers: { 'content-type': f.mime } });
+});
+
+// One AI picture for the 3D storybook renderer. The project's visual style is added here, on the
+// server, so every shot of a film shares one look; the key stays on the server.
+worker.post('/jobs/:id/image', async (c) => {
+  const j = await ownedJob(c);
+  if (j.kind !== 'render_scene') fail(400, 'Pictures are only made for scene renders.', 'bad_request');
+  const input = parse(z.object({ prompt: z.string().min(3).max(1500), aspect: z.enum(['16:9', '9:16', '1:1', '4:3']).default('16:9'), seed: z.number().int().min(0).max(2 ** 32 - 1) }), await body(c.req));
+  if (!imagesConfigured(c.env)) fail(503, 'AI pictures need the NVIDIA API key (NVIDIA_API_KEY) on the server.', 'ai_not_configured');
+  // Pictures count against the AI limit of the person who queued the render.
+  if (j.created_by) {
+    const limited = await aiFairUse(c.env, j.created_by);
+    if (limited) fail(429, limited, 'rate_limited');
+  }
+  const project = await c.env.DB.prepare('SELECT settings FROM projects WHERE id = ?').bind(j.project_id).first<{ settings: string }>();
+  const style = (safeJson<{ visualStyle?: string }>(project?.settings ?? '{}', {}).visualStyle || '').trim() || DEFAULT_STORYBOOK_STYLE;
+  const img = await generateImage(c.env, { prompt: `${style}. ${input.prompt}. No text, no captions, no watermark.`, aspect: input.aspect, seed: input.seed });
+  await event(c.env, 'ai_image', { model: img.model, mock: img.mock }, { projectId: j.project_id, sceneId: j.scene_id });
+  return c.json(img);
 });
 
 worker.post('/jobs/:id/translate', async (c) => {

@@ -75,7 +75,7 @@ film.get('/projects/:id', async (c) => {
   const { results: states } = await c.env.DB.prepare('SELECT status, COUNT(*) AS n FROM scenes WHERE project_id = ? GROUP BY status').bind(project.id).all();
   const { results: jobs } = await c.env.DB.prepare("SELECT status, COUNT(*) AS n FROM jobs WHERE project_id = ? AND created_at > ? GROUP BY status").bind(project.id, now() - 7 * 86400_000).all();
   const pending = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM scene_plans WHERE project_id = ? AND status = 'proposed' AND department = 'storyboard'").bind(project.id).first<{ n: number }>();
-  return c.json({ project: { ...project, settings: safeJson(project.settings, {}) }, role, permissions: permissionsFor(role), episodes, sceneStates: states, jobs, pendingStoryboards: pending?.n ?? 0, aiConfigured: aiConfigured(c.env), videoAvailable: await videoRendererOnline(c.env) });
+  return c.json({ project: { ...project, settings: safeJson(project.settings, {}) }, role, permissions: permissionsFor(role), episodes, sceneStates: states, jobs, pendingStoryboards: pending?.n ?? 0, aiConfigured: aiConfigured(c.env), videoAvailable: await videoRendererOnline(c.env), storybookAvailable: aiConfigured(c.env) && (await workerOnlineWith(c.env, 'storybook')) });
 });
 
 function permissionsFor(role: Role) {
@@ -89,11 +89,14 @@ film.patch('/projects/:id', async (c) => {
     settings: z.object({
       autoRegenerate: z.enum(['off', 'ask', 'auto']).optional(),
       regenerateChecks: z.array(z.string().max(40)).max(14).optional(),
-      renderer: z.enum(['animatic', 'video']).optional(),
+      renderer: z.enum(['animatic', 'storybook', 'video']).optional(),
+      visualStyle: z.string().trim().max(400).optional(),
       export: z.record(z.string(), z.unknown()).optional(),
     }).optional(),
   }), await body(c.req));
-  const settings = { ...safeJson<Record<string, unknown>>(project.settings, {}), ...(input.settings ?? {}) };
+  const settings: Record<string, unknown> = { ...safeJson<Record<string, unknown>>(project.settings, {}), ...(input.settings ?? {}) };
+  // Remember that a person picked the renderer, so the film assistant never changes it for them.
+  if (input.settings?.renderer && input.settings.renderer !== safeJson<{ renderer?: string }>(project.settings, {}).renderer) settings.rendererChosen = true;
   await c.env.DB.prepare(
     'UPDATE projects SET title = ?, logline = ?, genre = ?, format = ?, film_language = ?, secondary_language = ?, era = ?, commercial = ?, settings = ?, updated_at = ? WHERE id = ?',
   ).bind(input.title ?? project.title, input.logline ?? project.logline, input.genre ?? project.genre, input.format ?? project.format, input.filmLanguage ?? project.film_language,
@@ -721,13 +724,23 @@ async function queueRender(c: Parameters<typeof projectAccess>[0], project: Proj
   const settings = safeJson<{ renderer?: string }>(project.settings, {});
   if (settings.renderer === 'video' && !(await videoRendererOnline(c.env)))
     fail(409, 'No connected render worker can generate AI video yet, so this scene would wait forever. Switch the renderer to "Animatic" in Project settings, or connect a GPU worker with a video model.', 'video_unavailable');
-  const requires = settings.renderer === 'video' ? ['video:i2v', 'mix'] : ['animatic', 'mix'];
+  if (settings.renderer === 'storybook') {
+    if (!aiConfigured(c.env)) fail(409, 'The 3D storybook look needs AI pictures, and the NVIDIA API key is not set on the server. Switch the renderer to "Animatic" in Project settings.', 'images_unavailable');
+    if (!(await workerOnlineWith(c.env, 'storybook'))) fail(409, 'No connected render worker can make the 3D storybook look yet. Update the render worker to the latest version and start it, or switch the renderer to "Animatic" in Project settings.', 'storybook_unavailable');
+  }
+  const requires = settings.renderer === 'video' ? ['video:i2v', 'mix'] : settings.renderer === 'storybook' ? ['storybook', 'mix'] : ['animatic', 'mix'];
   const id = newId('job_');
   await c.env.DB.prepare("INSERT INTO jobs (id, project_id, scene_id, kind, payload, requires, status, priority, max_attempts, created_by, created_at) VALUES (?, ?, ?, 'render_scene', ?, ?, 'queued', 0, 3, ?, ?)")
     .bind(id, project.id, scene.id, JSON.stringify({ sceneNumber: scene.number }), JSON.stringify(requires), c.get('user').id, now()).run();
   await c.env.DB.prepare("UPDATE scenes SET status = 'queued', updated_at = ? WHERE id = ?").bind(now(), scene.id).run();
   await event(c.env, 'render_queued', { scene: scene.number, renderer: settings.renderer ?? 'animatic' }, { projectId: project.id, sceneId: scene.id, userId: c.get('user').id });
   return id;
+}
+
+/** True when a worker seen in the last 2 minutes advertises this capability. */
+async function workerOnlineWith(env: AppEnv['Bindings'], cap: 'storybook') {
+  const row = await env.DB.prepare('SELECT COUNT(*) AS n FROM workers WHERE status != \'disabled\' AND last_seen_at > ? AND capabilities LIKE ?').bind(now() - 2 * 60_000, `%"${cap}"%`).first<{ n: number }>();
+  return (row?.n ?? 0) > 0;
 }
 
 /** True when a worker seen in the last 2 minutes reports a real AI video runner (not just a GPU). */

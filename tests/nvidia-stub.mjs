@@ -1,6 +1,27 @@
 // Local stand-in for the NVIDIA API, used ONLY by automated tests (NVIDIA_BASE_URL in .dev.vars).
 // It lets the test suite verify request/response plumbing without spending real credits.
 import http from 'node:http';
+import zlib from 'node:zlib';
+
+// ---- Image models (3D storybook renderer) ----
+// Placeholder pictures for tests: a coloured gradient with diagonal stripes, plainly not AI art.
+const images = []; // prompts received, for test assertions
+function crc32(buf) { let c, crc = 0xffffffff; for (const b of buf) { c = (crc ^ b) & 0xff; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crc = (crc >>> 8) ^ c; } return (crc ^ 0xffffffff) >>> 0; }
+function chunk(type, data) { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td)); return Buffer.concat([len, td, crc]); }
+function placeholderPng(w, h, seed) {
+  const hue = [(seed * 37) % 200 + 40, (seed * 91) % 200 + 40, (seed * 53) % 200 + 40];
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    raw[y * (w * 3 + 1)] = 0;
+    for (let x = 0; x < w; x++) {
+      const stripe = ((x + y) >> 5) % 2 ? 0.8 : 1;
+      const o = y * (w * 3 + 1) + 1 + x * 3;
+      for (let k = 0; k < 3; k++) raw[o + k] = Math.min(255, Math.round(hue[k] * stripe * (0.6 + 0.4 * (y / h))));
+    }
+  }
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
 
 const port = Number(process.env.STUB_PORT || 9911);
 let mode = 'ok';
@@ -56,8 +77,22 @@ http
       res.end(JSON.stringify(obj));
     };
     if (req.url === '/__mode') { mode = body || 'ok'; return send(200, { mode }); }
+    if (req.url === '/__images') return send(200, { images });
     if (req.headers.authorization !== 'Bearer test-key-local') return send(401, { detail: 'Unauthorized' });
     if (req.url === '/v1/models') return send(200, { data: [{ id: 'meta/llama-3.3-70b-instruct' }, { id: 'nvidia/nv-embedqa-e5-v5' }, { id: 'openai/gpt-oss-120b' }, { id: 'stub/model' }] });
+    if (req.url?.startsWith('/v1/genai/')) {
+      const model = req.url.slice('/v1/genai/'.length);
+      const p = JSON.parse(body);
+      // Like a free NVIDIA account that cannot use FLUX.2: the server must fall back to FLUX.1.
+      if (model === 'black-forest-labs/flux.2-klein-4b' && mode === 'klein404') return send(404, { detail: 'Function not found for account' });
+      if (model === 'black-forest-labs/flux.1-schnell' && (p.width !== 1024 || p.height !== 1024)) return send(422, { detail: [{ msg: 'Only 1024x1024 is supported' }] });
+      if (!['black-forest-labs/flux.2-klein-4b', 'black-forest-labs/flux.1-schnell'].includes(model)) return send(404, { detail: 'Not found' });
+      if (/STUB_UNSAFE/.test(p.prompt)) return send(200, { artifacts: [{ base64: '', finishReason: 'CONTENT_FILTERED', seed: p.seed }] });
+      images.push({ model, prompt: p.prompt, width: p.width, height: p.height, seed: p.seed });
+      // Small picture (tests only): the worker scales it to the frame.
+      const png = placeholderPng(Math.round(p.width / 8), Math.round(p.height / 8), (p.seed >>> 0) % 997);
+      return send(200, { artifacts: [{ base64: png.toString('base64'), finishReason: 'SUCCESS', seed: p.seed, mock: true }] });
+    }
     if (req.url === '/v1/chat/completions') {
       if (mode === '429') return send(429, { detail: 'rate limited' });
       if (mode === '500') return send(500, { detail: 'boom' });

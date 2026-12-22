@@ -229,6 +229,15 @@ test('render workers: concurrent leasing never hands one job to two workers', as
   assert.equal(r.data.code, 'video_unavailable');
   r = await admin.api(`/film/projects/${ctx.projectId}/jobs`);
   assert.equal(r.data.jobs.filter((j) => j.kind === 'render_scene').length, 0, 'no job was queued');
+  // Same for the 3D storybook look: these workers run an old version that does not report it.
+  assert.ok(!r.data.capabilities?.includes('storybook'));
+  r = await admin.api(`/film/projects/${ctx.projectId}`, { method: 'PATCH', json: { settings: { renderer: 'storybook' } } });
+  assert.equal(r.status, 200);
+  r = await admin.api(`/film/projects/${ctx.projectId}`);
+  assert.equal(r.data.storybookAvailable, false);
+  r = await admin.api(`/film/episodes/${ctx.episodeId}/render`, { json: {} });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.code, 'storybook_unavailable');
   r = await admin.api(`/film/projects/${ctx.projectId}`, { method: 'PATCH', json: { settings: { renderer: 'animatic' } } });
   assert.equal(r.status, 200);
   r = await admin.api('/worker/hello', { json: { hardware: HW, version: 'test' }, bearer: tokens[2] });
@@ -318,6 +327,44 @@ test('a real render worker renders the scenes, QC runs on real measurements, and
   assert.ok(r.data.renderedScenes >= 2);
   r = await admin.api('/admin/analytics/infrastructure');
   assert.equal(r.data.infrastructureExpense, null, 'no invented costs without real rates');
+});
+
+test('3D storybook: AI pictures come from the server, move with the planned camera, and test pictures are labelled', { timeout: 600_000 }, async () => {
+  const STUB = 'http://127.0.0.1:9911';
+  const stubImages = async () => (await (await fetch(`${STUB}/__images`)).json()).images;
+  const before = (await stubImages()).length;
+  // Like a free NVIDIA account without FLUX.2: the server falls back to FLUX.1 [schnell].
+  await fetch(`${STUB}/__mode`, { method: 'POST', body: 'klein404' });
+  let r = await admin.api(`/film/projects/${ctx.projectId}`, { method: 'PATCH', json: { settings: { renderer: 'storybook', visualStyle: 'STUBSTYLE 3D animated' } } });
+  assert.equal(r.status, 200);
+  r = await admin.api(`/film/episodes/${ctx.episodeId}`);
+  const scene = r.data.scenes[0];
+  const dataDir = await mkdtemp(join(tmpdir(), 'afs-sb-'));
+  const logs = [];
+  const w = createWorker({ api: `${BASE}/api`, token: ctx.workerTokens[0], dataDir, log: (m) => logs.push(m) });
+  await w.loop({ once: true, idleMs: 300 }); // hello: this worker version reports the storybook renderer
+  r = await admin.api(`/film/projects/${ctx.projectId}`);
+  assert.equal(r.data.storybookAvailable, true);
+  r = await admin.api(`/film/scenes/${scene.id}/render`, { json: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  try { await w.loop({ once: true, idleMs: 300 }); } finally { await fetch(`${STUB}/__mode`, { method: 'POST', body: 'ok' }); }
+  r = await admin.api(`/film/scenes/${scene.id}`);
+  const video = r.data.renders.find((x) => x.kind === 'scene_animatic');
+  assert.ok(video, `scene render stored\n${logs.join('\n')}`);
+  const m = video.meta.measurements;
+  assert.equal(m.renderer, 'storybook-mock-pictures', 'test pictures are never reported as AI pictures');
+  assert.ok(video.meta.warnings.some((x) => /placeholder/.test(x)), 'the render says its pictures are placeholders');
+  assert.ok(m.pictures.length >= 1 && m.pictures.every((p) => p.model === 'black-forest-labs/flux.1-schnell' && p.mock));
+  assert.ok(m.durationMs > 1000);
+  const made = (await stubImages()).slice(before);
+  assert.equal(made.length, m.pictures.length, 'one picture per shot');
+  assert.ok(made.every((im) => im.prompt.startsWith('STUBSTYLE 3D animated') && im.width === 1024), 'the project style leads every prompt');
+  // Rendering again reuses the cached pictures: no new AI calls.
+  r = await admin.api(`/film/scenes/${scene.id}/render`, { json: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  await w.loop({ once: true, idleMs: 300 });
+  assert.equal((await stubImages()).length - before, made.length, 'cached pictures are not paid for twice');
+  r = await admin.api(`/film/projects/${ctx.projectId}`, { method: 'PATCH', json: { settings: { renderer: 'animatic' } } });
 });
 
 /** Reads a Server-Sent Events response into [{event, data}]. Optionally stops (aborts) after `stopAfter` deltas. */
