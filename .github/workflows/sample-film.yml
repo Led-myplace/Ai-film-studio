@@ -1,0 +1,57 @@
+name: Sample film
+# Renders tools/sample-film/plan.json with REAL NVIDIA pictures and Kokoro voices on a local copy
+# of the app (fresh local database; the live site and its data are not touched). The film is
+# attached to a DRAFT release, which only people with write access to the repository can see.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-mj3w93]
+    paths: ['tools/sample-film/**', '.github/workflows/sample-film.yml']
+permissions:
+  contents: write
+concurrency: { group: sample-film, cancel-in-progress: true }
+jobs:
+  film:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check the NVIDIA key secret
+        env: { NVIDIA_API_KEY: '${{ secrets.NVIDIA_API_KEY }}' }
+        run: test -n "$NVIDIA_API_KEY" || { echo "::error::Add NVIDIA_API_KEY under Settings > Secrets and variables > Actions"; exit 1; }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng
+      - name: Install Kokoro (CPU)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install "kokoro>=0.9" soundfile
+          python -c "import kokoro, soundfile; print('kokoro ok')"
+      - run: npm ci
+      - run: npm run build
+      - name: Make the film
+        env: { NVIDIA_API_KEY: '${{ secrets.NVIDIA_API_KEY }}' }
+        run: |
+          printf 'SETUP_CODE=local-setup-code-123\nNVIDIA_API_KEY=%s\n' "$NVIDIA_API_KEY" > .dev.vars
+          npm run db:reset:local
+          npx wrangler pages dev dist --port 8788 > wrangler.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:8788/api/health && break; sleep 2; done
+          node tools/sample-film/make.mjs tools/sample-film/plan.json sample-out
+          rm -f .dev.vars
+      - name: Stills for review
+        if: always()
+        run: |
+          f=sample-out/the-red-umbrella-3d.mp4
+          if [ -f "$f" ]; then for t in 1 4 7 10 13 16 19 22; do ffmpeg -v error -y -ss $t -i $f -frames:v 1 -vf scale=640:-1 sample-out/still-$t.jpg || true; done; fi
+          ls -la sample-out || true
+      - name: Attach to a draft release
+        if: always()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          tail -n 80 wrangler.log > sample-out/server.log 2>/dev/null || true
+          grep -v -i "nvapi\|authorization" sample-out/server.log > sample-out/server-clean.log || true
+          rm -f sample-out/server.log
+          files=$(ls sample-out/*.mp4 sample-out/*.jpg sample-out/report.json sample-out/worker.log sample-out/server-clean.log 2>/dev/null)
+          gh release create "sample-film-${{ github.run_id }}" --draft --title "Sample film (run ${{ github.run_id }})" --notes "Sample render from tools/sample-film. Draft: visible only to collaborators." --target "${{ github.sha }}" $files

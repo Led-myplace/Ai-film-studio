@@ -149,7 +149,12 @@ export function planPerformance(input: PerformanceInput): PerformancePlan {
     let pauseBeforeMs = 0;
     if (b.kind === 'pause') pauseBeforeMs = estimateBeatMs(b);
     const style = (n: string) => input.identities[n]?.acting ?? DEFAULT_ACTING;
-    const dur = b.kind === 'dialogue' ? estimateBeatMs(b, style(b.character!).speechPace) : b.kind === 'pause' ? 0 : estimateBeatMs(b);
+    let dur = b.kind === 'dialogue' ? estimateBeatMs(b, style(b.character!).speechPace) : b.kind === 'pause' ? 0 : estimateBeatMs(b);
+    // Action followed by narration plays under the voice-over, so it only needs a short beat of its own.
+    if (b.kind === 'action') {
+      const next = scene.beats.slice(scene.beats.indexOf(b) + 1).find((x) => x.kind !== 'note');
+      if (next?.kind === 'dialogue' && next.extension === 'V.O.' && voiceOnly(next.character!)) dur = Math.min(dur, 1200);
+    }
     // Emotional pause: high-intensity lines get a breath before them.
     if (b.kind === 'dialogue' && (b.intensity ?? 0) >= 0.8) pauseBeforeMs += 400;
     if (b.kind === 'dialogue' && /\.\.\.|—|--/.test(b.text)) pauseBeforeMs += 250;

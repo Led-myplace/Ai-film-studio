@@ -23,7 +23,7 @@ export function describeCharacter(name, member) {
   const desc = clean(id.faceDescription && id.faceDescription !== 'to be designed' ? id.faceDescription : '');
   const parts = [`${clean(id.displayName || name)}${desc ? `, ${desc}` : ''}`];
   // Clothing and hair only for people: an elephant or a fox keeps the look its description gives it.
-  if (!desc || HUMAN.test(desc)) {
+  if (!desc || (HUMAN.test(desc) && !/\b(wearing|dressed in)\b/i.test(desc))) {
     const cos = member?.costume;
     if (id.hairstyle && !/to be designed/.test(id.hairstyle)) parts.push(`${clean(id.hairstyle)} hair`);
     if (cos?.top) parts.push(`wearing ${clean(cos.top)}${cos.bottom ? ` and ${clean(cos.bottom)}` : ''}`);
