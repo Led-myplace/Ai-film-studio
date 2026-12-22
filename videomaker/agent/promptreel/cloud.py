@@ -40,6 +40,12 @@ def node() -> Path:
     return folder
 
 
+def _short(out: str) -> str:
+    """The start and end of a long message: the reason is usually near one of them."""
+    out = re.sub(r'\x1b\[[0-9;]*m', '', out).strip()
+    return out if len(out) < 2000 else f'{out[:1200]}\n...\n{out[-600:]}'
+
+
 class Tools:
     def __init__(self) -> None:
         folder = node()
@@ -50,7 +56,7 @@ class Tools:
     def run(self, cmd: list[str], show: bool = False, **kw) -> str:
         r = subprocess.run(cmd, cwd=WEB, env={**self.env, **kw.pop('env', {})}, text=True, encoding='utf-8', errors='replace', stdout=None if show else subprocess.PIPE, stderr=None if show else subprocess.STDOUT, **kw)
         if r.returncode:
-            raise RuntimeError(f"{' '.join(Path(c).name for c in cmd[1:5])} failed:\n{(r.stdout or '')[-900:]}")
+            raise RuntimeError(f"{' '.join(Path(c).name for c in cmd[1:5])} failed:\n{_short(r.stdout or '')}")
         return r.stdout or ''
 
     def wrangler(self, *args: str, **kw) -> str:

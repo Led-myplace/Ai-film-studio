@@ -4,7 +4,7 @@ import { HTTPException } from 'hono/http-exception';
 import * as S from './shared.ts';
 import { CHUNK, MAX_FILE, get, put, serve } from './files.ts';
 import { dropFile, endWithoutVideo, expireFiles, LEASE, MAX_ATTEMPTS, serverStatus, sweep, view, type Job } from './jobs.ts';
-import { body, checkPassword, fail, hashPassword, ip, limit, log, now, same, settings, sha256, str, token, uid, type App, type Ctx, type User } from './util.ts';
+import { body, checkPassword, fail, firstWords, hashPassword, ip, limit, log, now, same, settings, sha256, str, token, uid, type App, type Ctx, type User } from './util.ts';
 
 const COOKIE = 'pr_session', TTL = 30 * 86400_000;
 export const app = new Hono<App>().basePath('/api');
@@ -186,7 +186,7 @@ app.post('/jobs', signedIn, async (c) => {
     db.prepare(`INSERT OR IGNORE INTO jobs (id, user_id, request_key, mode, prompt, options, title, cost, created_at, message)
       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'Waiting in the queue' WHERE EXISTS (SELECT 1 FROM users WHERE id = ?2 AND credits >= ?8)
       AND (SELECT COUNT(*) FROM jobs WHERE user_id = ?2 AND status IN ('queued','running')) < ?10`)
-      .bind(id, u.id, key, mode, prompt, JSON.stringify(options), prompt.replace(/\s+/g, ' ').slice(0, 70), cost, t, s.maxActivePerUser),
+      .bind(id, u.id, key, mode, prompt, JSON.stringify(options), firstWords(prompt), cost, t, s.maxActivePerUser),
     db.prepare(`UPDATE users SET credits = credits - ?2, last_seen_at = ?4 WHERE id = ?3 AND ${made}`).bind(id, cost, u.id, t),
     db.prepare(`INSERT INTO ledger (user_id, job_id, delta, reason, created_at) SELECT ?2, ?1, ?3, 'Video', ?4 WHERE ${made}`).bind(id, u.id, -cost, t),
   ]);

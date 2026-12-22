@@ -49,7 +49,7 @@ def graph(tier: str, prompt: str, size: tuple[int, int], seed: int) -> dict:
         '4': n('CLIPTextEncode', clip=['0', 0], text=prompt.replace(NOBODY, '')),
         '5': n('CLIPTextEncode', clip=['0', 0], text=unwanted),
         '6': n('EmptyLatentImage', width=w, height=h, batch_size=1),
-        '7': n('KSampler', model=['3', 0], positive=['4', 0], negative=['5', 0], latent_image=['6', 0], seed=seed, steps=7, cfg=2.0 if NOBODY in prompt else 1.6, sampler_name='lcm', scheduler='sgm_uniform', denoise=1.0),
+        '7': n('KSampler', model=['3', 0], positive=['4', 0], negative=['5', 0], latent_image=['6', 0], seed=seed, steps=7, cfg=1.8 if NOBODY in prompt else 1.6, sampler_name='lcm', scheduler='sgm_uniform', denoise=1.0),
         '8': n('VAEDecode', samples=['7', 0], vae=['10', 0]),
         '9': n('PreviewImage', images=['8', 0]),
     }

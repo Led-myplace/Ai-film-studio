@@ -63,3 +63,11 @@ export async function body(c: Ctx): Promise<Record<string, unknown>> {
   return b as Record<string, unknown>;
 }
 export const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max) : '');
+
+/** A working title until the script is written: the first sentence, cut between words. */
+export function firstWords(text: string, max = 70): string {
+  const line = text.replace(/\s+/g, ' ').trim(), first = line.match(/^.+?[.!?](?= |$)/)?.[0] ?? line;
+  if (first.length <= max) return first.replace(/\.$/, '');
+  const cut = first.slice(0, max + 1).lastIndexOf(' ');
+  return `${first.slice(0, cut > 20 ? cut : max)}…`;
+}

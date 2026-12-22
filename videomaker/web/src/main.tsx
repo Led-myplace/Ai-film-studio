@@ -39,7 +39,7 @@ function App() {
       </header>
       {me.site.needsSetup && path !== '/setup' && <p className="notice">This site has no owner yet. The installer on the AI computer shows the link that makes the owner account.</p>}
       {me.site.paused ? <p className="notice">{me.site.pauseNote || 'New videos are paused at the moment.'}</p>
-        : !me.server.online ? <p className="notice" role="status">AI generation server is currently offline. Please try again later, or press Generate now and your video will wait in the queue.</p>
+        : !me.server.online ? <p className="notice" role="status">AI generation server is currently offline. Please try again later. You can also press Generate now: your video waits in the queue and starts when the computer is back.</p>
           : !me.server.ready ? <p className="notice" role="status">The AI computer is online but still being set up. New videos will wait in the queue.</p> : null}
       {page}
       <footer>Pictures and voices are made by AI, on the owner’s own computer. Check facts before you publish, and do not use characters or brands you have no right to use.</footer>

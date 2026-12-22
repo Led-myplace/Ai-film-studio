@@ -29,7 +29,7 @@ export function Watch({ id, me, reload }: Props & { id: string }) {
       </div>
       <section>
         <h1>{j.title}</h1>
-        {j.status === 'queued' && <p role="status">{data.server.ready ? data.ahead ? `${data.ahead} ${data.ahead === 1 ? 'video is' : 'videos are'} ahead of yours.` : 'Yours is next.' : 'AI generation server is currently offline. Your video keeps its place and starts when the computer is back.'}{j.message.startsWith('Trying') && ` ${j.message}`}</p>}
+        {j.status === 'queued' && <p role="status">{data.server.ready ? data.ahead ? `${data.ahead} ${data.ahead === 1 ? 'video is' : 'videos are'} ahead of yours.` : 'Yours is next.' : 'AI generation server is currently offline. Please try again later. Your video keeps its place and starts when the computer is back.'}{j.message.startsWith('Trying') && ` ${j.message}`}</p>}
         {j.status === 'running' && <>
           <div className="bar" role="progressbar" aria-valuenow={j.progress} aria-valuemin={0} aria-valuemax={100} aria-label="Progress"><i style={{ width: `${j.progress}%` }} /></div>
           <p role="status">{j.message}</p>
