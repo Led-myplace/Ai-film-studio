@@ -4,7 +4,7 @@
   "genre": "romance",
   "durationSec": 22,
   "aspectRatio": "16:9",
-  "visualStyle": "3D animated feature film still, Pixar-like stylised characters with expressive eyes, soft global illumination, rainy blue evening with warm glowing street lamps, the red umbrella is the brightest colour in the frame, cinematic depth of field, highly detailed",
+  "visualStyle": "3D animated feature film still, Pixar-like stylised characters with expressive eyes, soft global illumination, cinematic depth of field, highly detailed, the red umbrella is the brightest colour",
   "characters": [
     { "name": "ARJUN", "description": "a young Indian man in his late 20s with short black hair and light stubble, wearing a grey hoodie and dark jeans" },
     { "name": "MEERA", "description": "a young Indian woman in her late 20s with long dark wavy hair and a warm smile, wearing a mustard yellow coat" }

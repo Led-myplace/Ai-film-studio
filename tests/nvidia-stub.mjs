@@ -85,6 +85,7 @@ http
       const p = JSON.parse(body);
       // Like a free NVIDIA account that cannot use FLUX.2: the server must fall back to FLUX.1.
       if (model === 'black-forest-labs/flux.2-klein-4b' && mode === 'klein404') return send(404, { detail: 'Function not found for account' });
+      if (p.prompt.length > 800) return send(422, { detail: [{ type: 'string_too_long', loc: ['body', 'prompt'] }] });
       // Like NVIDIA: FLUX.2 [klein] forbids a seed.
       if (model === 'black-forest-labs/flux.2-klein-4b' && 'seed' in p) return send(422, { detail: [{ type: 'extra_forbidden', loc: ['body', 'seed'] }] });
       if (model === 'black-forest-labs/flux.1-schnell' && (p.width !== 1024 || p.height !== 1024)) return send(422, { detail: [{ msg: 'Only 1024x1024 is supported' }] });

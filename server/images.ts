@@ -59,7 +59,7 @@ export async function generateImage(env: Env, input: { prompt: string; aspect: A
         method: 'POST',
         signal: ctrl.signal,
         headers: { authorization: `Bearer ${env.NVIDIA_API_KEY}`, accept: 'application/json', 'content-type': 'application/json' },
-        body: JSON.stringify({ prompt: input.prompt.slice(0, 2000), width, height, ...(m.seed === false ? {} : { seed: input.seed >>> 0 }), ...m.extra }),
+        body: JSON.stringify({ prompt: input.prompt.slice(0, 800), width, height, ...(m.seed === false ? {} : { seed: input.seed >>> 0 }), ...m.extra }),
       });
     } catch (e) {
       clearTimeout(timer);

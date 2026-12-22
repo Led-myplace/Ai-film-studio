@@ -247,7 +247,13 @@ worker.post('/jobs/:id/image', async (c) => {
   }
   const project = await c.env.DB.prepare('SELECT settings FROM projects WHERE id = ?').bind(j.project_id).first<{ settings: string }>();
   const style = (safeJson<{ visualStyle?: string }>(project?.settings ?? '{}', {}).visualStyle || '').trim() || DEFAULT_STORYBOOK_STYLE;
-  const img = await generateImage(c.env, { prompt: `${style}. ${input.prompt}. No text, no captions, no watermark.`, aspect: input.aspect, seed: input.seed });
+  // FLUX.2 [klein] on NVIDIA takes at most 800 characters: keep the style short and cut the shot
+  // description from its end (lighting and weather go first; framing, people and action stay).
+  const tail = '. No text, no watermark.';
+  const head = `${style.slice(0, 260)}. `;
+  const room = 800 - head.length - tail.length;
+  const shot = input.prompt.length > room ? input.prompt.slice(0, room).replace(/[^.,;]*$/, '').replace(/[.,;\s]+$/, '') : input.prompt;
+  const img = await generateImage(c.env, { prompt: `${head}${shot}${tail}`, aspect: input.aspect, seed: input.seed });
   await event(c.env, 'ai_image', { model: img.model, mock: img.mock }, { projectId: j.project_id, sceneId: j.scene_id });
   return c.json(img);
 });
