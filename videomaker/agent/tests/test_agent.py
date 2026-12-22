@@ -89,6 +89,22 @@ def test_long_scenes_are_made_of_several_clips():
         assert all(x % 4 == 1 and x <= motion.LONGEST for x in n) and sum(n) - len(n) + 1 >= seconds * motion.FPS
 
 
+def test_a_full_graphics_card_gets_smaller_tiles(home, monkeypatch):
+    tiles = []
+
+    def run(work, *_):
+        tiles.append(work['11']['inputs']['tile_size'])
+        if len(tiles) == 1:
+            raise RuntimeError('ComfyUI could not finish: Allocation on device')
+        return b'clip'
+    monkeypatch.setattr(motion, 'available', lambda: True)
+    monkeypatch.setattr(motion, 'upload', lambda *_: 'x.png')
+    monkeypatch.setattr(motion, 'read', lambda _: [0] * 200)
+    monkeypatch.setattr(pictures, 'run', run)
+    assert motion.make(None, 'walks', '9:16', 2, 1, home / 'c')[0].read_bytes() == b'clip'
+    assert tiles == [512, 256]
+
+
 def test_a_moving_clip_plays_in_the_film(home):
     frames = [np.full((160, 96, 3), 20 + 4 * i, np.uint8) for i in range(49)]
     v = cv2.VideoWriter(str(home / 'c.mp4'), cv2.VideoWriter_fourcc(*'mp4v'), 24, (96, 160))

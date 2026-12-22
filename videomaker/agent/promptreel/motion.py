@@ -30,7 +30,7 @@ def detail() -> str:
     return config.load().get('motion') or 'small'
 
 
-def graph(picture: str, prompt: str, size: tuple[int, int], frames: int, seed: int) -> dict:
+def graph(picture: str, prompt: str, size: tuple[int, int], frames: int, seed: int, tile: int = 512) -> dict:
     n = lambda kind, **inputs: {'class_type': kind, 'inputs': inputs}  # noqa: E731
     return {
         '1': n('UNETLoader', unet_name='wan2.2_ti2v_5b_fp8.safetensors', weight_dtype='default'),
@@ -43,7 +43,7 @@ def graph(picture: str, prompt: str, size: tuple[int, int], frames: int, seed: i
         '8': n('LoadImage', image=picture),
         '9': n('Wan22ImageToVideoLatent', vae=['5', 0], width=size[0], height=size[1], length=frames, batch_size=1, start_image=['8', 0]),
         '10': n('KSampler', model=['3', 0], positive=['6', 0], negative=['7', 0], latent_image=['9', 0], seed=seed, steps=4, cfg=1.0, sampler_name='uni_pc', scheduler='simple', denoise=1.0),
-        '11': n('VAEDecodeTiled', samples=['10', 0], vae=['5', 0], tile_size=384, overlap=64, temporal_size=32, temporal_overlap=8),
+        '11': n('VAEDecodeTiled', samples=['10', 0], vae=['5', 0], tile_size=tile, overlap=64, temporal_size=4096, temporal_overlap=8),
         '12': n('CreateVideo', images=['11', 0], fps=float(FPS)),
         '13': {'class_type': 'SaveVideo', 'inputs': {'video': ['12', 0], 'filename_prefix': 'clip', 'format': 'mp4', 'format.codec': 'h264'}},
     }
@@ -75,7 +75,14 @@ def make(picture: Image.Image, prompt: str, aspect: str, seconds: float, seed: i
         if not f.exists():
             if i:
                 picture = Image.fromarray(read(made[-1])[-1][:, :, ::-1])
-            data = pictures.run(graph(upload(picture, 'promptreel-start.png'), prompt, box, frames, seed + i), tick, limit)
+            start = upload(picture, 'promptreel-start.png')
+            try:
+                data = pictures.run(graph(start, prompt, box, frames, seed + i), tick, limit)
+            except RuntimeError as e:
+                if 'memory' not in str(e).lower() and 'allocat' not in str(e).lower():
+                    raise
+                # Turning the result into frames needs the most memory. ComfyUI still has the result, so only that part is repeated, in smaller tiles.
+                data = pictures.run(graph(start, prompt, box, frames, seed + i, tile=256), tick, limit)
             f.with_suffix('.part').write_bytes(data)
             f.with_suffix('.part').replace(f)
             if len(read(f)) < frames - 4:
@@ -86,11 +93,19 @@ def make(picture: Image.Image, prompt: str, aspect: str, seconds: float, seed: i
 
 
 def read(f: Path) -> list[np.ndarray]:
-    """All frames, BGR."""
+    """All frames, BGR, with the colours of the picture the clip started from. The model makes everything after the first frame a little too strong."""
     v, out = cv2.VideoCapture(str(f)), []
     while True:
         ok, frame = v.read()
         if not ok:
             v.release()
-            return out
+            break
         out.append(frame)
+    if len(out) < 8:
+        return out
+    # Frames 0 and 2 show the same moment, so any difference in brightness, contrast or tint between them is the model's.
+    a, b = (cv2.GaussianBlur(x, (0, 0), 3).reshape(-1, 3).astype(np.float32) for x in (out[0], out[2]))
+    gain = np.clip(a.std(0) / (b.std(0) + 1e-3), 0.7, 1.15)
+    shift = np.clip(a.mean(0) - b.mean(0) * gain, -30, 30)
+    table = np.clip(np.arange(256)[:, None] * gain + shift, 0, 255).astype(np.uint8)[:, None, :]
+    return out[:1] + [cv2.LUT(x, table) for x in out[1:]]
