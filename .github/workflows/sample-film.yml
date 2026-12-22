@@ -51,7 +51,7 @@ jobs:
           npm run db:reset:local
           npx wrangler pages dev dist --port 8788 > wrangler.log 2>&1 &
           for i in $(seq 1 60); do curl -sf http://localhost:8788/api/health && break; sleep 2; done
-          node tools/sample-film/make.mjs tools/sample-film/plan.json sample-out
+          node tools/sample-film/make.mjs tools/sample-film/${PLAN:-plan-10s.json} sample-out
           rm -f .dev.vars
       - name: Stills for review
         if: always()
