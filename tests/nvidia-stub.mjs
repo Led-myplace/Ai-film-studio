@@ -80,6 +80,15 @@ http
     if (req.url === '/__images') return send(200, { images });
     if (req.headers.authorization !== 'Bearer test-key-local') return send(401, { detail: 'Unauthorized' });
     if (req.url === '/v1/models') return send(200, { data: [{ id: 'meta/llama-3.3-70b-instruct' }, { id: 'nvidia/nv-embedqa-e5-v5' }, { id: 'openai/gpt-oss-120b' }, { id: 'stub/model' }] });
+    // Cloudflare Workers AI stand-in (tests only), same placeholder pictures.
+    const cf = /^\/client\/v4\/accounts\/[^/]+\/ai\/run\/(@cf\/.+)$/.exec(req.url ?? '');
+    if (cf) {
+      const p = JSON.parse(body);
+      if (mode === 'cf500') return send(500, { success: false, errors: [{ code: 7000, message: 'boom' }] });
+      images.push({ model: cf[1], prompt: p.prompt, width: 1024, height: 1024, seed: p.seed });
+      const png = placeholderPng(128, 128, (p.seed >>> 0) % 997);
+      return send(200, { success: true, result: { image: png.toString('base64') }, errors: [], mock: true });
+    }
     if (req.url?.startsWith('/v1/genai/')) {
       const model = req.url.slice('/v1/genai/'.length);
       const p = JSON.parse(body);

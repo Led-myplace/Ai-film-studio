@@ -2,9 +2,12 @@ import type { Env } from './env';
 import { fail } from './util';
 
 /**
- * Text-to-image through NVIDIA's hosted image models (build.nvidia.com), with the same server-side
- * NVIDIA_API_KEY as the language model. The key never leaves the server: render workers ask the
- * server for a picture and get the image bytes back.
+ * Text-to-image for the storybook renderer. Render workers ask the server for a picture and get the
+ * image bytes back, so no key ever leaves the server. Providers, in order:
+ *  1. Cloudflare Workers AI (FLUX.1 [schnell]) with CF_AI_ACCOUNT_ID + CF_AI_TOKEN: free daily allowance
+ *     on the Cloudflare account that already hosts the app.
+ *  2. NVIDIA's hosted image models with NVIDIA_API_KEY. In December 2026 NVIDIA's FLUX.2 [klein]
+ *     endpoint marked every picture as filtered (blank image), so it is only a fallback.
  */
 const DEFAULT_BASE = 'https://ai.api.nvidia.com/v1/genai';
 const TIMEOUT_MS = 120_000;
@@ -37,8 +40,37 @@ function base(env: Env) {
   return DEFAULT_BASE;
 }
 
+export function cloudflareImagesConfigured(env: Env) {
+  return Boolean(env.CF_AI_ACCOUNT_ID?.trim() && env.CF_AI_TOKEN?.trim());
+}
+
 export function imagesConfigured(env: Env) {
-  return Boolean(env.NVIDIA_API_KEY && env.NVIDIA_API_KEY.trim());
+  return cloudflareImagesConfigured(env) || Boolean(env.NVIDIA_API_KEY && env.NVIDIA_API_KEY.trim());
+}
+
+const CF_MODEL = '@cf/black-forest-labs/flux-1-schnell';
+
+/** Cloudflare Workers AI REST API. FLUX.1 [schnell] there makes 1024x1024 JPEGs (cropped to the frame later). */
+async function generateCloudflare(env: Env, input: { prompt: string; seed: number }): Promise<ImageResult> {
+  const base = (env.CF_AI_BASE_URL || 'https://api.cloudflare.com/client/v4').replace(/\/$/, '');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`${base}/accounts/${encodeURIComponent(env.CF_AI_ACCOUNT_ID!.trim())}/ai/run/${CF_MODEL}`, {
+      method: 'POST', signal: ctrl.signal,
+      headers: { authorization: `Bearer ${env.CF_AI_TOKEN!.trim()}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: input.prompt.slice(0, 2000), steps: 6, seed: (input.seed >>> 0) || 1 }),
+    });
+  } catch (e) {
+    throw new Error(ctrl.signal.aborted ? 'Cloudflare Workers AI took too long' : `could not reach Cloudflare Workers AI (${e instanceof Error ? e.message : e})`);
+  } finally { clearTimeout(timer); }
+  const data = (await res.json().catch(() => null)) as { success?: boolean; result?: { image?: string }; errors?: { message?: string; code?: number }[]; mock?: boolean } | null;
+  if (res.status === 401 || res.status === 403) throw new Error('Cloudflare refused the Workers AI token (check CF_AI_TOKEN has the Workers AI permission)');
+  if (res.status === 429 || /neuron|quota|limit/i.test(data?.errors?.[0]?.message ?? '')) throw new Error("Cloudflare Workers AI's free daily allowance is used up; it resets at 00:00 UTC");
+  if (!res.ok || !data?.result?.image) throw new Error(`Cloudflare Workers AI failed (HTTP ${res.status}${data?.errors?.[0]?.message ? `: ${data.errors[0].message.slice(0, 160)}` : ''})`);
+  const isStub = Boolean(env.CF_AI_BASE_URL);
+  return { base64: data.result.image, mime: data.result.image.startsWith('iVBOR') ? 'image/png' : 'image/jpeg', model: `cloudflare:${CF_MODEL}`, seed: input.seed, width: 1024, height: 1024, mock: isStub && Boolean(data.mock) };
 }
 
 /** Studio and brand names can trip the image service's safety filter; describe the look instead. */
@@ -47,12 +79,18 @@ export function cleanPrompt(p: string) {
 }
 
 export async function generateImage(env: Env, input: { prompt: string; aspect: Aspect; seed: number; simplerPrompt?: string }): Promise<ImageResult> {
+  let cfError = '';
+  if (cloudflareImagesConfigured(env)) {
+    try { return await generateCloudflare(env, { prompt: cleanPrompt(input.prompt), seed: input.seed }); } catch (e) { cfError = e instanceof Error ? e.message : String(e); }
+    if (!env.NVIDIA_API_KEY?.trim()) fail(502, `AI pictures are unavailable: ${cfError}.`, 'images_unavailable');
+  }
   try {
     return await generateOnce(env, { ...input, prompt: cleanPrompt(input.prompt) });
   } catch (e) {
     // A blocked picture is retried once with a plainer description (look, framing and who is in it).
     const code = (e as { res?: Response }).res?.status;
     if (code === 422 && input.simplerPrompt && /blocked/.test(await (e as { res: Response }).res.clone().text().catch(() => ''))) return generateOnce(env, { ...input, prompt: cleanPrompt(input.simplerPrompt) });
+    if (cfError) fail(502, `AI pictures are unavailable: ${cfError}; the NVIDIA fallback failed too.`, 'images_unavailable');
     throw e;
   }
 }

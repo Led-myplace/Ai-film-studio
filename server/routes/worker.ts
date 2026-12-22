@@ -239,7 +239,7 @@ worker.post('/jobs/:id/image', async (c) => {
   const j = await ownedJob(c);
   if (j.kind !== 'render_scene') fail(400, 'Pictures are only made for scene renders.', 'bad_request');
   const input = parse(z.object({ prompt: z.string().min(3).max(1500), aspect: z.enum(['16:9', '9:16', '1:1', '4:3']).default('16:9'), seed: z.number().int().min(0).max(2 ** 32 - 1) }), await body(c.req));
-  if (!imagesConfigured(c.env)) fail(503, 'AI pictures need the NVIDIA API key (NVIDIA_API_KEY) on the server.', 'ai_not_configured');
+  if (!imagesConfigured(c.env)) fail(503, 'AI pictures need Cloudflare Workers AI (CF_AI_ACCOUNT_ID and CF_AI_TOKEN) or the NVIDIA API key on the server.', 'ai_not_configured');
   // Pictures count against the AI limit of the person who queued the render.
   if (j.created_by) {
     const limited = await aiFairUse(c.env, j.created_by);

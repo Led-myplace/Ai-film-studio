@@ -10,6 +10,7 @@ import { streamSSE, type SSEStreamingApi } from 'hono/streaming';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { aiConfigured, chatStream, extractJson } from '../nvidia';
+import { imagesConfigured } from '../images';
 import { body, fail, newId, now, parse, safeJson } from '../util';
 import { aiFairUse, audit, event, projectAccess, snapshot, touchProject, type ProjectRow } from '../film/repo';
 import { assistantMessages, describeChanges, parsePlan, planToFountain, readAction, replySplitter, type FilmPlan, type PlanChanges } from '../film/planner';
@@ -299,7 +300,7 @@ chat.post('/projects/:id/plan/screenplay', async (c) => {
   // The plan's look drives the AI pictures. Films from the assistant use the 3D storybook renderer
   // when AI pictures are available, unless someone already picked a renderer by hand.
   const settings = safeJson<Record<string, unknown>>(project.settings, {});
-  const next = { ...settings, ...(data.visualStyle ? { visualStyle: data.visualStyle.slice(0, 400) } : {}), ...(!settings.rendererChosen && settings.renderer !== 'video' && aiConfigured(c.env) ? { renderer: 'storybook' } : {}) };
+  const next = { ...settings, ...(data.visualStyle ? { visualStyle: data.visualStyle.slice(0, 400) } : {}), ...(!settings.rendererChosen && settings.renderer !== 'video' && imagesConfigured(c.env) ? { renderer: 'storybook' } : {}) };
   if (JSON.stringify(next) !== JSON.stringify(settings)) await c.env.DB.prepare('UPDATE projects SET settings = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify(next), now(), project.id).run();
   await audit(c.env, u.id, project.id, 'film_plan.to_screenplay', 'film_plan', plan.id, `v${plan.version} -> ${r.scenes} scenes`);
   return c.json({ ok: true, episodeId: ep.id, unchanged: r.unchanged, version: r.version, scenes: r.scenes, characters: r.characters, conflicts: r.conflicts });

@@ -11,6 +11,11 @@ export interface Env {
   NVIDIA_IMAGE_MODEL?: string;
   /** Only for local development / automated tests. Never set in production. */
   NVIDIA_IMAGE_BASE_URL?: string;
+  /** Cloudflare Workers AI for storybook pictures (free daily allowance). The token is a secret. */
+  CF_AI_ACCOUNT_ID?: string;
+  CF_AI_TOKEN?: string;
+  /** Only for local development / automated tests. Never set in production. */
+  CF_AI_BASE_URL?: string;
 }
 
 export interface SessionUser {

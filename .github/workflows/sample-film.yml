@@ -15,9 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Check the NVIDIA key secret
-        env: { NVIDIA_API_KEY: '${{ secrets.NVIDIA_API_KEY }}' }
-        run: test -n "$NVIDIA_API_KEY" || { echo "::error::Add NVIDIA_API_KEY under Settings > Secrets and variables > Actions"; exit 1; }
+      - name: Check the secrets
+        env: { CF_AI_TOKEN: '${{ secrets.CLOUDFLARE_AI_TOKEN }}' }
+        run: test -n "$CF_AI_TOKEN" || { echo "::error::Add CLOUDFLARE_AI_TOKEN (a Cloudflare API token with Workers AI permission) under Settings > Secrets and variables > Actions"; exit 1; }
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
@@ -31,23 +31,21 @@ jobs:
           python -c "import kokoro, soundfile; print('kokoro ok')"
           echo "Hello from the rain." > /tmp/t.txt
           python worker/engines/kokoro_tts.py --voice am_michael --in /tmp/t.txt --out /tmp/t.wav && ls -la /tmp/t.wav
-      - name: Which NVIDIA image models this key can use
-        env: { NVIDIA_API_KEY: '${{ secrets.NVIDIA_API_KEY }}' }
+      - name: Check Cloudflare Workers AI answers with a picture
+        env: { CF_AI_TOKEN: '${{ secrets.CLOUDFLARE_AI_TOKEN }}' }
         run: |
-          for m in black-forest-labs/flux.2-klein-4b black-forest-labs/flux.1-dev black-forest-labs/flux.1-schnell stabilityai/stable-diffusion-3-medium; do
-            code=$(curl -s -o /tmp/img.json -w '%{http_code}' -X POST "https://ai.api.nvidia.com/v1/genai/$m" -H "Authorization: Bearer $NVIDIA_API_KEY" -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"prompt":"a red umbrella in the rain, 3D animated film still","width":1024,"height":1024,"steps":4}')
-            echo "$m -> HTTP $code $(head -c 300 /tmp/img.json | grep -v base64 || true)"
-          done
-          for p in "a red umbrella in the rain, 3D animated film still" "Pixar-like 3D animated film still of a red umbrella in the rain" "3D animated film still, stylised cartoon characters, a young Indian man in a grey hoodie at a bus stop in the rain, a young woman holds a red umbrella over him"; do
-            curl -s -o /tmp/img.json -X POST "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.2-klein-4b" -H "Authorization: Bearer $NVIDIA_API_KEY" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "{\"prompt\":\"$p\",\"width\":1248,\"height\":832,\"steps\":4}"
-            echo "[$p] -> $(python -c "import json;a=json.load(open('/tmp/img.json')).get('artifacts',[{}])[0];print(a.get('finishReason'), len(a.get('base64') or ''))" 2>&1)"
-          done
+          code=$(curl -s -o /tmp/cf.json -w '%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/4c8b4198ee1bd7f83fc76d458805abd5/ai/run/@cf/black-forest-labs/flux-1-schnell" -H "Authorization: Bearer $CF_AI_TOKEN" -H 'Content-Type: application/json' -d '{"prompt":"a cute cartoon elephant in a jungle, 3D animated film still","steps":4}')
+          echo "HTTP $code $(python -c "import json;d=json.load(open('/tmp/cf.json'));print(d.get('success'), len((d.get('result') or {}).get('image') or ''), d.get('errors'))" 2>&1 | head -c 400)"
+          test "$code" = 200
       - run: npm ci
       - run: npm run build
       - name: Make the film
-        env: { NVIDIA_API_KEY: '${{ secrets.NVIDIA_API_KEY }}' }
+        env:
+          NVIDIA_API_KEY: '${{ secrets.NVIDIA_API_KEY }}'
+          CF_AI_TOKEN: '${{ secrets.CLOUDFLARE_AI_TOKEN }}'
+          CF_AI_ACCOUNT_ID: 4c8b4198ee1bd7f83fc76d458805abd5
         run: |
-          printf 'SETUP_CODE=local-setup-code-123\nNVIDIA_API_KEY=%s\n' "$NVIDIA_API_KEY" > .dev.vars
+          printf 'SETUP_CODE=local-setup-code-123\nNVIDIA_API_KEY=%s\nCF_AI_ACCOUNT_ID=%s\nCF_AI_TOKEN=%s\n' "$NVIDIA_API_KEY" "$CF_AI_ACCOUNT_ID" "$CF_AI_TOKEN" > .dev.vars
           npm run db:reset:local
           npx wrangler pages dev dist --port 8788 > wrangler.log 2>&1 &
           for i in $(seq 1 60); do curl -sf http://localhost:8788/api/health && break; sleep 2; done

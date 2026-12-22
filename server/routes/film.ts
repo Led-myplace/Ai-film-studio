@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { aiConfigured } from '../nvidia';
+import { imagesConfigured } from '../images';
 import { deleteProjectFiles, getProjectFile, putFile, sniffImage } from '../storage';
 import { rateLimit } from '../auth';
 import { body, fail, newId, now, parse, parsePatch, randomToken, safeJson, sha256 } from '../util';
@@ -75,7 +76,7 @@ film.get('/projects/:id', async (c) => {
   const { results: states } = await c.env.DB.prepare('SELECT status, COUNT(*) AS n FROM scenes WHERE project_id = ? GROUP BY status').bind(project.id).all();
   const { results: jobs } = await c.env.DB.prepare("SELECT status, COUNT(*) AS n FROM jobs WHERE project_id = ? AND created_at > ? GROUP BY status").bind(project.id, now() - 7 * 86400_000).all();
   const pending = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM scene_plans WHERE project_id = ? AND status = 'proposed' AND department = 'storyboard'").bind(project.id).first<{ n: number }>();
-  return c.json({ project: { ...project, settings: safeJson(project.settings, {}) }, role, permissions: permissionsFor(role), episodes, sceneStates: states, jobs, pendingStoryboards: pending?.n ?? 0, aiConfigured: aiConfigured(c.env), videoAvailable: await videoRendererOnline(c.env), storybookAvailable: aiConfigured(c.env) && (await workerOnlineWith(c.env, 'storybook')) });
+  return c.json({ project: { ...project, settings: safeJson(project.settings, {}) }, role, permissions: permissionsFor(role), episodes, sceneStates: states, jobs, pendingStoryboards: pending?.n ?? 0, aiConfigured: aiConfigured(c.env), videoAvailable: await videoRendererOnline(c.env), storybookAvailable: imagesConfigured(c.env) && (await workerOnlineWith(c.env, 'storybook')) });
 });
 
 function permissionsFor(role: Role) {
@@ -725,7 +726,7 @@ async function queueRender(c: Parameters<typeof projectAccess>[0], project: Proj
   if (settings.renderer === 'video' && !(await videoRendererOnline(c.env)))
     fail(409, 'No connected render worker can generate AI video yet, so this scene would wait forever. Switch the renderer to "Animatic" in Project settings, or connect a GPU worker with a video model.', 'video_unavailable');
   if (settings.renderer === 'storybook') {
-    if (!aiConfigured(c.env)) fail(409, 'The 3D storybook look needs AI pictures, and the NVIDIA API key is not set on the server. Switch the renderer to "Animatic" in Project settings.', 'images_unavailable');
+    if (!imagesConfigured(c.env)) fail(409, 'The 3D storybook look needs AI pictures, and no picture service (Cloudflare Workers AI or NVIDIA) is set up on the server. Switch the renderer to "Animatic" in Project settings.', 'images_unavailable');
     if (!(await workerOnlineWith(c.env, 'storybook'))) fail(409, 'No connected render worker can make the 3D storybook look yet. Update the render worker to the latest version and start it, or switch the renderer to "Animatic" in Project settings.', 'storybook_unavailable');
   }
   const requires = settings.renderer === 'video' ? ['video:i2v', 'mix'] : settings.renderer === 'storybook' ? ['storybook', 'mix'] : ['animatic', 'mix'];
