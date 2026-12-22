@@ -69,14 +69,15 @@ LOOK = {'type': 'object', 'properties': {'name': {'type': 'string'}, 'look': {'t
 SYSTEM = '''You write short narrated videos that people watch to the end. Write in plain, vivid spoken English.
 For every scene give:
 - narration: the exact words the narrator says. No stage directions, no headings, no emojis, no hashtags.
-- picture: what the camera sees at that moment, in one sentence of 15 to 35 words: who or what is in frame, what they are doing, where, and the light. Describe only visible things. Never ask for written words, letters, logos or split screens in the picture. Refer to a recurring character by their exact name.
+- picture: what the camera sees at that moment, in one sentence of 15 to 35 words: who or what is in frame, what they are doing, where, and the light. Show the main character large and clearly lit, from the knees up or closer, seen from the front or the side, in the middle of doing something. Describe only visible things. Never ask for written words, letters, logos or split screens in the picture. Always call a recurring character by the exact name you gave in characters, never only "a fox" or "the girl".
+- motion: what moves during this scene, in one sentence of 12 to 30 words. Start with the main character and give one large, clear action with the whole body that begins from the picture: walks towards us, turns and looks up, reaches out, jumps, runs. Then what moves around them, such as hair, leaves, rain or light. Never write that something stands still.
 - people: true if any human being is visible in the picture, false for scenes with only animals, things or places.
 - sound: one background sound that fits, or none.
-In characters, list everyone who appears in more than one scene, with a look of 10 to 20 words: age, build, hair or fur, clothes and colours. The look must not change during the video.'''
+In characters, list the main character first, and anyone else who appears in more than one scene, each with a short name and a look of 10 to 20 words: what they are, age, build, hair or fur, clothes and colours. The look must not change during the video.'''
 
 
 def _schema(n: int, narration: bool) -> dict:
-    scene = {'picture': {'type': 'string'}, 'people': {'type': 'boolean'}, 'sound': {'type': 'string', 'enum': SOUNDS}}
+    scene = {'picture': {'type': 'string'}, 'motion': {'type': 'string'}, 'people': {'type': 'boolean'}, 'sound': {'type': 'string', 'enum': SOUNDS}}
     if narration:
         scene = {'narration': {'type': 'string'}, **scene}
     return {'type': 'object', 'properties': {
@@ -106,7 +107,7 @@ def write(prompt: str, seconds: int) -> dict:
            'Open with a line that makes people stop scrolling. Tell one clear story or idea with a satisfying last line.')
     best = None
     for attempt in range(3):
-        plan = _ask(SYSTEM, ask if not best else ask + f'\nYour last draft had {best[1]} words of narration. It must have about {target}.', _schema(n, True), 400 + 130 * n)
+        plan = _ask(SYSTEM, ask if not best else ask + f'\nYour last draft had {best[1]} words of narration. It must have about {target}.', _schema(n, True), 400 + 170 * n)
         total = sum(words(s['narration']) for s in plan['scenes'])
         if all(s['narration'].strip() and s['picture'].strip() for s in plan['scenes']) and (not best or abs(total - target) < abs(best[1] - target)):
             best = (plan, total)
@@ -164,7 +165,7 @@ def illustrate(script: str) -> dict:
     """Pictures for a script the user wrote. Their words are read exactly as written."""
     lines = split_script(script)
     listed = '\n'.join(f'{i + 1}. {t}' for i, t in enumerate(lines))
-    plan = _ask(SYSTEM, f'The narration is fixed. Do not change it. It has {len(lines)} scenes:\n{listed}\n\nGive a title, and for each scene in order its picture, people and sound.', _schema(len(lines), False), 400 + 100 * len(lines))
+    plan = _ask(SYSTEM, f'The narration is fixed. Do not change it. It has {len(lines)} scenes:\n{listed}\n\nGive a title, and for each scene in order its picture, motion, people and sound.', _schema(len(lines), False), 400 + 140 * len(lines))
     for s, t in zip(plan['scenes'], lines, strict=True):
         s['narration'] = t
     return plan
@@ -199,3 +200,10 @@ def picture_prompt(scene: dict, plan: dict, style: str) -> str:
     # Picture models love to add a stranger to an empty scene unless they are told not to.
     empty = not known and not scene.get('people', True) and not HUMAN.search(text)
     return f"{kind}. {text}. {how}{f', {faces}' if faces and known else ''}.{f' {NOBODY}' if empty else ''}"
+
+
+def motion_prompt(scene: dict, plan: dict, style: str) -> str:
+    """The action comes first, because it is what the motion model has to add to the picture."""
+    act = clean(scene.get('motion') or '').rstrip('.') or 'The character moves naturally with the whole body, and the surroundings move gently'
+    whole = picture_prompt({**scene, 'picture': f"{act}. {clean(scene['picture']).rstrip('.')}"}, plan, style).replace(NOBODY, '')
+    return f'{whole.strip()} Smooth, lively, natural movement.'

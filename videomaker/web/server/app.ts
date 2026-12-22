@@ -63,7 +63,7 @@ app.get('/me', async (c) => {
   return c.json({
     user: u && !u.blocked ? { id: u.id, email: u.email, name: u.name, role: u.role, guest: !!u.guest, credits: u.credits } : null, csrf: u?.csrf ?? '',
     site: { name: s.siteName, signupsOpen: s.signupsOpen, guestsOpen: s.guestsOpen, paused: s.paused, pauseNote: s.pauseNote, maxSeconds: s.maxSeconds, allow1080p: s.allow1080p, starterCredits: s.starterCredits, guestCredits: s.guestCredits, keepDays: s.keepDays, needsSetup: !admin },
-    server: { online: server.online, ready: server.ready, waiting: queue?.n ?? 0 },
+    server: { online: server.online, ready: server.ready, motion: server.motion, waiting: queue?.n ?? 0 },
   });
 });
 
@@ -171,7 +171,7 @@ app.post('/jobs', signedIn, async (c) => {
   if (seconds > s.maxSeconds) fail(400, `Videos can be up to ${s.maxSeconds} seconds. ${mode === 'script' ? 'Please shorten the script.' : ''}`.trim());
   const options: S.Options = {
     aspect: pick(o.aspect, S.ASPECTS, S.DEFAULTS.aspect), seconds, resolution: s.allow1080p ? pick(o.resolution, S.RESOLUTIONS, S.DEFAULTS.resolution) : '720p',
-    style: pick(o.style, S.STYLES, S.DEFAULTS.style), voice: pick(o.voice, S.VOICES, S.DEFAULTS.voice), music: pick(o.music, S.MUSIC, S.DEFAULTS.music), captions: pick(o.captions, S.CAPTIONS, S.DEFAULTS.captions),
+    style: pick(o.style, S.STYLES, S.DEFAULTS.style), voice: pick(o.voice, S.VOICES, S.DEFAULTS.voice), music: pick(o.music, S.MUSIC, S.DEFAULTS.music), captions: pick(o.captions, S.CAPTIONS, S.DEFAULTS.captions), motion: pick(o.motion, S.MOTION, S.DEFAULTS.motion),
   };
   const cost = S.price(seconds, options.resolution), id = uid(), key = str(b.requestKey, 60) || id, t = now();
   const existing = await db.prepare('SELECT * FROM jobs WHERE user_id = ? AND request_key = ?').bind(u.id, key).first<Job>();
@@ -208,7 +208,7 @@ app.get('/jobs/:id', signedIn, async (c) => {
   await sweep(c.env);
   const j = await ownJob(c);
   const ahead = j.status === 'queued' ? await c.env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'running' OR (status = 'queued' AND created_at < ?)").bind(j.created_at).first<{ n: number }>() : null;
-  return c.json({ job: view(j, c.get('user')), ahead: ahead?.n ?? 0, server: await serverStatus(c.env.DB).then((s) => ({ online: s.online, ready: s.ready })) });
+  return c.json({ job: view(j, c.get('user')), ahead: ahead?.n ?? 0, server: await serverStatus(c.env.DB).then((s) => ({ online: s.online, ready: s.ready, motion: s.motion })) });
 });
 app.post('/jobs/:id/cancel', signedIn, async (c) => {
   const j = await ownJob(c);

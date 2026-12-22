@@ -13,7 +13,7 @@ import imageio_ffmpeg
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-FPS, CROSS = 30, 0.35
+FPS, CLIP_FPS, CROSS = 30, 24, 0.35
 FONTS = Path(__file__).parent / 'fonts'
 OUT = {'720p': {'9:16': (720, 1280), '16:9': (1280, 720), '1:1': (720, 720)}, '1080p': {'9:16': (1080, 1920), '16:9': (1920, 1080), '1:1': (1080, 1080)}}
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -26,6 +26,7 @@ class Shot:
     end: float
     words: list[tuple[str, float, float]]  # in film time
     index: int
+    clips: tuple[Path, ...] = ()  # moving clips that replace the camera moves
 
 
 # ---------- Camera ----------
@@ -51,8 +52,24 @@ def camera(shot: Shot, t: float) -> tuple[float, float, float]:
     return z + boost, x, y
 
 
+@functools.lru_cache(maxsize=2)  # the shot on screen, and the one it fades from
+def moving(clips: tuple[Path, ...]) -> list[np.ndarray]:
+    from . import motion
+    out: list[np.ndarray] = []
+    for f in clips:
+        out += motion.read(f)[1 if out else 0:]  # each clip starts with the last frame of the one before
+    return out
+
+
 def frame_of(shot: Shot, t: float, size: tuple[int, int]) -> np.ndarray:
     w, h = size
+    if shot.clips:
+        frames = moving(shot.clips)
+        img = frames[min(len(frames) - 1, max(0, round((t - shot.start) * CLIP_FPS)))]
+        s = max(w / img.shape[1], h / img.shape[0])
+        m = np.array([[s, 0, (w - img.shape[1] * s) / 2], [0, s, (h - img.shape[0] * s) / 2]], np.float64)
+        img = cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+        return cv2.addWeighted(img, 1.3, cv2.GaussianBlur(img, (0, 0), 1.4), -0.3, 0)
     ih, iw = shot.image.shape[:2]
     z, x, y = camera(shot, t)
     s = max(w / iw, h / ih) * z
@@ -151,19 +168,20 @@ def write_wav(path: Path, audio: np.ndarray, rate: int) -> None:
 
 def film(shots: list[Shot], audio: Path, out: Path, size: tuple[int, int], style: str, tick: Callable[[float], None] = lambda _: None) -> None:
     w, h = size
-    total = math.ceil(shots[-1].end * FPS)
+    fps = CLIP_FPS if any(s.clips for s in shots) else FPS  # moving clips are shown frame for frame
+    total = math.ceil(shots[-1].end * fps)
     groups = [phrases(s.words, 3 if style == 'bold' else 9, 18 if h > w else 26 if style == 'bold' else 44) for s in shots]
     tmp = out.with_suffix('.part.mp4')
     p = subprocess.Popen([
-        FFMPEG, '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{w}x{h}', '-r', str(FPS), '-i', '-', '-i', str(audio),
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-maxrate', '6M' if min(w, h) <= 720 else '10M', '-bufsize', '12M', '-pix_fmt', 'yuv420p', '-g', str(FPS * 2),
+        FFMPEG, '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{w}x{h}', '-r', str(fps), '-i', '-', '-i', str(audio),
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-maxrate', '6M' if min(w, h) <= 720 else '10M', '-bufsize', '12M', '-pix_fmt', 'yuv420p', '-g', str(fps * 2),
         '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-vf', 'scale=out_color_matrix=bt709:out_range=tv',
-        '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', '-t', f'{total / FPS:.3f}', str(tmp),
+        '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', '-t', f'{total / fps:.3f}', str(tmp),
     ], stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=0x08000000 if __import__('sys').platform == 'win32' else 0)
     try:
         k = 0
         for i in range(total):
-            t = i / FPS
+            t = i / fps
             while k + 1 < len(shots) and t >= shots[k + 1].start:
                 k += 1
             img = frame_of(shots[k], t, size)
@@ -171,7 +189,7 @@ def film(shots: list[Shot], audio: Path, out: Path, size: tuple[int, int], style
             if k and into < CROSS:
                 u = into / CROSS
                 img = cv2.addWeighted(img, u, frame_of(shots[k - 1], t, size), 1 - u, 0)
-            edge = min(1.0, (t + 1 / FPS) / 0.25, max(0.0, (shots[-1].end - t) / 0.5))
+            edge = min(1.0, (t + 1 / fps) / 0.25, max(0.0, (shots[-1].end - t) / 0.5))
             if edge < 1:
                 img = cv2.convertScaleAbs(img, alpha=edge)
             if style != 'none':

@@ -1,5 +1,6 @@
 """One job from start to finish: script, voice, pictures, sound, film."""
 import json
+import logging
 import re
 import shutil
 import time
@@ -10,8 +11,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import config, pictures, render, services, sound, voice, writer
+from . import config, motion, pictures, render, services, sound, voice, writer
 
+log = logging.getLogger('promptreel')
 Report = Callable[..., None]  # report(stage, progress, message, title=None, log=None); raises Cancelled
 
 
@@ -66,10 +68,11 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
     times[-1] = (times[-1][0], total)
 
     # 3. The pictures.
+    moving = o.get('motion', 'characters') == 'characters' and motion.available()
     size = render.OUT[o['resolution']][o['aspect']]
     seed, shots, starts = zlib.crc32(job['id'].encode()), [], [0.25] + [t[0] for t in times[1:]]
     for i, s in enumerate(scenes):
-        f, p, note = work / f'{i}.png', 20 + round(55 * i / len(scenes)), f'Making picture {i + 1} of {len(scenes)}'
+        f, p, note = work / f'{i}.png', 20 + round((15 if moving else 55) * i / len(scenes)), f'Making picture {i + 1} of {len(scenes)}'
         report('pictures', p, note)
         if not f.exists():
             prompt = writer.picture_prompt(s, plan, o['style'])
@@ -87,7 +90,27 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
         words = [(w, a + starts[i], b + starts[i]) for w, a, b in spoken[i][1]]
         shots.append(render.Shot(render.prepare(Image.open(f).convert('RGB'), size), *times[i], words, i))
 
-    # 4. The sound.
+    # 4. The movement. A scene that will not move after two tries keeps its picture and gets a camera move instead.
+    if moving:
+        for i, s in enumerate(scenes):
+            p, note = 35 + round(41 * i / len(scenes)), f'Making the characters move, scene {i + 1} of {len(scenes)}'
+            report('motion', p, note)
+            seconds = times[i][1] - times[i][0] + (render.CROSS if i + 1 < len(scenes) else 0)
+            for detail in (None, 'small'):
+                try:
+                    shots[i].clips = tuple(motion.make(Image.open(work / f'{i}.png').convert('RGB'), writer.motion_prompt(s, plan, o['style']), o['aspect'], seconds, seed + i, work / f'move-{i}{detail or ""}',
+                                                       Ticker(lambda: report('motion', p, note)), detail=detail))  # noqa: B023
+                    break
+                except (Cancelled, services.NotInstalled):
+                    raise
+                except Exception as e:
+                    log.warning('Scene %s did not move (%s): %s', i + 1, detail or 'normal size', e)
+                    services.stop('comfy')
+    moved = sum(bool(s.clips) for s in shots)
+    if moved:
+        services.stop('comfy')  # frees the memory for the film
+
+    # 5. The sound.
     report('sound', 76, 'Mixing the voice, music and sounds')
     n = int(total * sound.RATE)
     say = np.zeros(n, np.float32)
@@ -110,7 +133,7 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
     mix /= max(1.0, float(np.abs(mix).max()) / 0.97)
     render.write_wav(work / 'sound.wav', mix, sound.RATE)
 
-    # 5. The film.
+    # 6. The film.
     config.OUT.mkdir(parents=True, exist_ok=True)
     name = re.sub(r'[^\w -]+', '', title).strip()[:50] or 'video'
     out = config.OUT / f'{time.strftime("%Y-%m-%d")} {name} {re.sub(r"[^A-Za-z0-9]", "", job["id"])[:6]}.mp4'
@@ -122,7 +145,7 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
     small.save(poster, quality=82)
     return out, poster, {
         **facts, 'title': title, 'scenes': [{'narration': s['narration'], 'picture': s['picture']} for s in scenes], 'music': mood,
-        'method': 'AI pictures with camera movement', 'models': {'pictures': 'Z-Image Turbo' if pictures.available() == 'quality' else 'DreamShaper 8 LCM', 'voice': 'Kokoro', 'script': 'Qwen3 4B' if job['mode'] == 'prompt' else 'Your own script'},
+        'method': f'AI motion in {moved} of {len(scenes)} scenes' if 0 < moved < len(scenes) else 'AI motion in every scene' if moved else 'AI pictures with camera movement', 'models': {'pictures': 'Z-Image Turbo' if pictures.available() == 'quality' else 'DreamShaper 8 LCM', **({'motion': 'Wan 2.2 5B'} if moved else {}), 'voice': 'Kokoro', 'script': 'Qwen3 4B' if job['mode'] == 'prompt' else 'Your own script'},
         'madeIn': round(time.monotonic() - began),
     }
 

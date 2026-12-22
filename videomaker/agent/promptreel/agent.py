@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 
 from . import __doc__ as _about  # noqa: F401
-from . import config, hardware, models, pictures, pipeline, services
+from . import config, hardware, models, motion, pictures, pipeline, services
 
 log = logging.getLogger('promptreel')
 recent: collections.deque[str] = collections.deque(maxlen=200)
@@ -65,7 +65,7 @@ class Site:
         hw, missing = hardware.look(), readiness()
         # Rounded, so that small changes do not cause a database write on every call.
         info = {'ready': not missing, 'missing': missing, 'os': hw['os'], 'cpu': hw['cpu'], 'cores': hw['cores'], 'ramGb': hw['ramGb'], 'ramFreeGb': round(hw['ramFreeGb']), 'diskFreeGb': round(hw['diskFreeGb']),
-                'gpu': hw['gpu'] and {**hw['gpu'], 'usedGb': round(hw['gpu']['usedGb'])}, 'pictures': pictures.available(), 'busy': bool(state['job'])}
+                'gpu': hw['gpu'] and {**hw['gpu'], 'usedGb': round(hw['gpu']['usedGb'])}, 'pictures': pictures.available(), 'motion': motion.available(), 'busy': bool(state['job'])}
         return self.call('POST', '/poll', tries=1, json={'workerId': self.worker, 'name': self.name, 'info': info, 'wantJob': want and not missing})
 
     def send(self, job: str, video: Path, poster: Path, result: dict, report) -> None:

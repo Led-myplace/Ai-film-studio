@@ -95,16 +95,20 @@ def main(local: bool = False) -> None:
     if hw['ramGb'] < 7.5:
         raise SystemExit('\nThis computer has less than 8 GB of memory, which is not enough to run the AI models.')
     tier = hardware.tier(hw)
-    config.save(tier=tier)
+    moves = hardware.motion(hw)
+    config.save(tier=tier, motion=moves)
     line('\n  Picture quality: ' + ('high, with Z-Image Turbo.' if tier == 'quality' else 'basic, with DreamShaper 8. The high-quality model needs a graphics card with 8 GB and 16 GB of memory.'))
     if not hardware.usable_gpu(hw['gpu']):
         line('  Without a suitable graphics card the pictures are made by the processor. It works, but one video can take 10 to 40 minutes.')
 
+    line('  Movement:        ' + ('characters really move, with Wan 2.2. This needs patience: count on several minutes for each scene.' if moves else 'camera movement over still pictures. Moving characters need a graphics card with 6 GB and 16 GB of memory.'))
+
     line('\nStep 2 of 4: AI programs and models (all free, no accounts)')
     apps = app_files(hw) if config.WINDOWS else []
-    need = models.missing_bytes(tier) + sum(a[2] for a in apps)
+    names = models.wanted(tier) + (['motion'] if moves else [])
+    need = models.missing_bytes(names) + sum(a[2] for a in apps)
     if need:
-        for n in models.wanted(tier):
+        for n in names:
             if not models.installed(n):
                 m = models.CATALOG[n]
                 line(f"  {m['title']:26} {sum(f['size'] for f in m['files']) / 1e9:5.1f} GB   {m['job']}. Licence: {m['licence']}")
@@ -116,7 +120,7 @@ def main(local: bool = False) -> None:
         if not local and not yes(f'\n  Download and install about {need / 1e9:.0f} GB into {config.HOME}?'):
             raise SystemExit('Nothing was installed.')
         install_apps(apps)
-        for n in models.wanted(tier):
+        for n in names:
             models.install(n, progress)
     line('  Everything is in place.')
     if local:
@@ -156,9 +160,14 @@ def startup(on: bool) -> None:
     f.write_text(f'Set s = CreateObject("WScript.Shell")\ns.CurrentDirectory = "{Path(__file__).parents[1]}"\ns.Run """{python}"" -m promptreel run", 0, False\n', 'utf-16')
 
 
+def motion_ready() -> bool:
+    from . import motion
+    return motion.available()
+
+
 def check(website: bool = True) -> bool:
     """Tries every part for real, with one small job each."""
-    ok = True
+    ok, still = True, []
 
     def step(name: str, call) -> None:
         nonlocal ok
@@ -186,8 +195,22 @@ def check(website: bool = True) -> bool:
         from . import pictures
         t = time.monotonic()
         p = pictures.make('a small cat looking at falling snow', '1:1', 1)
+        still.append(p)
         services.stop('comfy')
         return f'{p.width} x {p.height} in {time.monotonic() - t:.0f} s, including loading'
+
+    def moving() -> str:
+        import time
+
+        from PIL import Image
+
+        from . import motion
+        t = time.monotonic()
+        with tempfile.TemporaryDirectory() as d:
+            clip = motion.make(still[0] if still else Image.new('RGB', (576, 576), '#7a9'), 'The cat walks towards us and looks up at the falling snow.', '9:16', 2, 1, Path(d) / 'clip')
+            n = len(motion.read(clip[0]))
+        services.stop('comfy')
+        return f'{n} frames in {time.monotonic() - t:.0f} s, including loading'
 
     def filming() -> str:
         import numpy as np
@@ -205,7 +228,7 @@ def check(website: bool = True) -> bool:
         site.poll(False)
         return f'connected to {site.http.base_url.host}'
 
-    for name, call in (('Voice', speaking), ('Script writer', writing), ('Pictures', painting), ('Video', filming), *([('Website', connecting)] if website else [])):
+    for name, call in (('Voice', speaking), ('Script writer', writing), ('Pictures', painting), *([('Moving characters', moving)] if motion_ready() else []), ('Video', filming), *([('Website', connecting)] if website else [])):
         step(name, call)
     services.stop_all()
     return ok

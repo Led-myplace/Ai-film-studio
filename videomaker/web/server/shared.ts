@@ -12,13 +12,14 @@ export const VOICES = {
   bf_emma: 'Emma, clear British woman', bm_george: 'George, British storyteller', bm_fable: 'Fable, bright British man',
 } as const;
 export const MUSIC = { auto: 'Match the story', calm: 'Calm', happy: 'Happy', epic: 'Epic', sad: 'Sad', tense: 'Tense', none: 'No music' } as const;
+export const MOTION = { characters: 'Characters move', camera: 'Still pictures, moving camera (faster)' } as const;
 export const CAPTIONS = { bold: 'Bold, word by word', plain: 'Plain subtitles', none: 'No captions' } as const;
 
 export interface Options {
   aspect: keyof typeof ASPECTS; seconds: number; resolution: keyof typeof RESOLUTIONS; style: keyof typeof STYLES;
-  voice: keyof typeof VOICES; music: keyof typeof MUSIC; captions: keyof typeof CAPTIONS;
+  voice: keyof typeof VOICES; music: keyof typeof MUSIC; captions: keyof typeof CAPTIONS; motion: keyof typeof MOTION;
 }
-export const DEFAULTS: Options = { aspect: '9:16', seconds: 30, resolution: '720p', style: 'cinematic', voice: 'af_heart', music: 'auto', captions: 'bold' };
+export const DEFAULTS: Options = { aspect: '9:16', seconds: 30, resolution: '720p', style: 'cinematic', voice: 'af_heart', music: 'auto', captions: 'bold', motion: 'characters' };
 
 export const MAX_PROMPT = 1000, MAX_SCRIPT = 1800;
 /** About how long a script takes to read aloud. */

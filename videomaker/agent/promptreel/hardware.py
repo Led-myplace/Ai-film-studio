@@ -66,6 +66,14 @@ def usable_gpu(gpu: dict | None) -> bool:
     return bool(gpu and gpu['maker'] in ('nvidia', 'amd') and gpu['vramGb'] >= 3.5)
 
 
+def motion(hw: dict) -> str | None:
+    """The size of moving clips this computer can make, or None when it would take hours."""
+    gpu = hw['gpu']
+    if not usable_gpu(gpu) or gpu['vramGb'] < 5.5 or hw['ramGb'] < 15:
+        return None
+    return 'full' if gpu['vramGb'] >= 11 else 'medium'
+
+
 def tier(hw: dict) -> str:
     gpu = hw['gpu']
     if usable_gpu(gpu) and gpu['vramGb'] >= 7.5 and hw['ramGb'] >= 15:

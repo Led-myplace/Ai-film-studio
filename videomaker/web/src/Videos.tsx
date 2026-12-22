@@ -3,13 +3,13 @@ import { STYLES, VOICES } from '../server/shared.ts';
 import { ago, api, go, mb, span, usePoll, type Job, type Me } from './api.ts';
 import { Link } from './main.tsx';
 
-const STEPS = [['script', 'Script'], ['voice', 'Voice'], ['pictures', 'Pictures'], ['sound', 'Sound'], ['film', 'Film'], ['upload', 'Delivery']] as const;
+const STEPS = [['script', 'Script'], ['voice', 'Voice'], ['pictures', 'Pictures'], ['motion', 'Movement'], ['sound', 'Sound'], ['film', 'Film'], ['upload', 'Delivery']] as const;
 type Props = { me: Me; reload: () => Promise<void> };
 export const STATUS = { queued: 'In the queue', running: 'Being made', done: 'Ready', failed: 'Failed', cancelled: 'Cancelled' };
 
 export function Watch({ id, me, reload }: Props & { id: string }) {
   const [live, setLive] = useState(true), [error, setError] = useState('');
-  const { data, error: missing, reload: again } = usePoll<{ job: Job; ahead: number; server: { online: boolean; ready: boolean } }>(`/jobs/${id}`, live ? 3000 : 0);
+  const { data, error: missing, reload: again } = usePoll<{ job: Job; ahead: number; server: { online: boolean; ready: boolean; motion: boolean } }>(`/jobs/${id}`, live ? 3000 : 0);
   const j = data?.job;
   useEffect(() => { if (j && j.status !== 'queued' && j.status !== 'running') { setLive(false); void reload(); } }, [j?.status]);
   if (!j) return <main className="narrow"><p>{missing || 'Loading'}</p>{missing && <Link to="/videos">My videos</Link>}</main>;
@@ -20,7 +20,8 @@ export function Watch({ id, me, reload }: Props & { id: string }) {
     try { localStorage.setItem('draft', JSON.stringify({ mode: j.mode, [j.mode]: j.prompt, o: j.options })); } catch { /* private window */ }
     go('/');
   };
-  const at = STEPS.findIndex(([k]) => k === j.stage), shape = j.options.aspect.replace(':', '/');
+  const steps = STEPS.filter(([k]) => k !== 'motion' || (data.server.motion && j.options.motion !== 'camera'));
+  const at = steps.findIndex(([k]) => k === j.stage), shape = j.options.aspect.replace(':', '/');
   return (
     <main className="watch">
       <div className={`screen ${j.options.aspect === '16:9' ? 'wide' : ''}`} style={{ aspectRatio: shape }}>
@@ -33,7 +34,7 @@ export function Watch({ id, me, reload }: Props & { id: string }) {
         {j.status === 'running' && <>
           <div className="bar" role="progressbar" aria-valuenow={j.progress} aria-valuemin={0} aria-valuemax={100} aria-label="Progress"><i style={{ width: `${j.progress}%` }} /></div>
           <p role="status">{j.message}</p>
-          <ol className="steps">{STEPS.map(([k, v], i) => <li key={k} className={i < at ? 'past' : i === at ? 'now' : ''}>{v}</li>)}</ol>
+          <ol className="steps">{steps.map(([k, v], i) => <li key={k} className={i < at ? 'past' : i === at ? 'now' : ''}>{v}</li>)}</ol>
         </>}
         {j.status === 'failed' && <p className="error" role="alert">{j.error}</p>}
         {j.refunded && <p>Your {j.cost} credits were given back.</p>}

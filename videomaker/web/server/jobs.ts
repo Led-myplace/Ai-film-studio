@@ -45,7 +45,7 @@ export async function dropFile(env: Env, j: Job) {
 export async function serverStatus(db: D1Database) {
   const { results } = await db.prepare('SELECT * FROM workers ORDER BY last_seen_at DESC LIMIT 5').all<{ id: string; name: string; info: string; last_seen_at: number }>();
   const list = results.map((w) => ({ id: w.id, name: w.name, lastSeen: w.last_seen_at, online: now() - w.last_seen_at < ONLINE, info: JSON.parse(w.info) as Record<string, unknown> }));
-  return { online: list.some((w) => w.online), ready: list.some((w) => w.online && w.info.ready === true), workers: list };
+  return { online: list.some((w) => w.online), ready: list.some((w) => w.online && w.info.ready === true), motion: list.some((w) => w.info.motion === true), workers: list };
 }
 
 export function view(j: Job, user?: User) {

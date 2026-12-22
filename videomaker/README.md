@@ -30,17 +30,19 @@ After that, **start.bat** starts it, or let it start with Windows. The page http
 | Memory | 8 GB (16 GB is better) | 16 GB |
 | Disk during install | about 29 GB | about 39 GB |
 
+Moving characters need an NVIDIA or AMD card with 6 GB, 16 GB of memory (32 GB is better) and 13 GB more disk space.
+
 The installer looks at the PC and picks the right set. Without a graphics card it still works, but slowly: count on 10 to 40 minutes for a 30-second video.
 
 To install on another drive, run `setx PROMPTREEL_HOME D:\Promptreel` in a Command Prompt first.
 
 ## What works in this version
 
-Text to video, script to video, 8 looks, 9 voices, word-by-word captions, generated music and background sounds, 9:16 / 16:9 / 1:1, 720p and 1080p, live progress, cancel, download, video history, guests, accounts, credits with refunds, and an admin page (people, credits, limits, pause, PC status, log).
+Text to video, script to video, 8 looks, 9 voices, word-by-word captions, generated music and background sounds, 9:16 / 16:9 / 1:1, 720p and 1080p, moving characters, live progress, cancel, download, video history, guests, accounts, credits with refunds, and an admin page (people, credits, limits, pause, PC status, log).
 
-**How the videos are made:** each scene is an AI picture with camera movement, not AI-generated motion. The site says so on every video.
+**How the videos are made:** each scene starts as an AI picture. With a graphics card of 6 GB or more, Wan 2.2 then makes a moving clip from it in which the character really moves. Without one, the camera moves over the still picture. The site says on every video which of the two it is.
 
-Not built yet, and not shown on the site: AI motion clips (Wan 2.2), image to video, a timeline editor, and image, voice or subtitle tools on their own.
+Not built yet, and not shown on the site: your own picture to video, a timeline editor, and image, voice or subtitle tools on their own.
 
 ## Cost
 
@@ -55,6 +57,7 @@ R2 storage holds more, but Cloudflare asks for a payment card to switch it on, s
 | Script | Qwen3 4B | Apache 2.0 |
 | Voice | Kokoro 82M | Apache 2.0 |
 | Pictures | Z-Image Turbo | Apache 2.0 |
+| Moving characters | Wan 2.2 TI2V 5B, FastWan | Apache 2.0 |
 | Pictures (basic) | DreamShaper 8, LCM LoRA | CreativeML OpenRAIL-M, OpenRAIL++ (business use allowed, listed harmful uses forbidden) |
 
 The programs that run them are ComfyUI (GPL-3.0), Ollama (MIT), FFmpeg (GPL) and eSpeak NG (GPL-3.0). They are downloaded from their makers, not included here. Downloads from Hugging Face are checked against its published SHA-256 fingerprints.

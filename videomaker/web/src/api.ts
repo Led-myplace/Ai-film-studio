@@ -5,7 +5,7 @@ export interface Me {
   user: { id: string; email: string | null; name: string; role: 'user' | 'admin'; guest: boolean; credits: number } | null;
   csrf: string;
   site: { name: string; signupsOpen: boolean; guestsOpen: boolean; paused: boolean; pauseNote: string; maxSeconds: number; allow1080p: boolean; starterCredits: number; guestCredits: number; keepDays: number; needsSetup: boolean };
-  server: { online: boolean; ready: boolean; waiting: number };
+  server: { online: boolean; ready: boolean; motion: boolean; waiting: number };
 }
 export interface Job {
   id: string; mode: 'prompt' | 'script'; prompt: string; options: Options; title: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; stage: string; progress: number;

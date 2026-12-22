@@ -55,14 +55,11 @@ def graph(tier: str, prompt: str, size: tuple[int, int], seed: int) -> dict:
     }
 
 
-def make(prompt: str, aspect: str, seed: int, tick: Callable[[], None] = lambda: None, limit: float = 1200) -> Image.Image:
-    """One picture. `tick` runs while waiting, so the website keeps hearing from us and a cancel is noticed."""
-    tier = available()
-    if not tier:
-        raise services.NotInstalled('No picture model is installed. Please run the installer again.')
+def run(work: dict, tick: Callable[[], None], limit: float) -> bytes:
+    """Has ComfyUI do one piece of work and returns the file it made. `tick` runs while waiting, so the website keeps hearing from us and a cancel is noticed."""
     services.start('comfy')
-    with httpx.Client(base_url=services.COMFY_URL, timeout=30) as c:
-        r = c.post('/prompt', json={'prompt': graph(tier, prompt, SIZES[tier][aspect], seed), 'client_id': uuid.uuid4().hex})
+    with httpx.Client(base_url=services.COMFY_URL, timeout=60) as c:
+        r = c.post('/prompt', json={'prompt': work, 'client_id': uuid.uuid4().hex})
         if r.status_code != 200:
             raise RuntimeError(f'ComfyUI refused the job: {r.text[:400]}')
         pid, end = r.json()['prompt_id'], time.monotonic() + limit
@@ -72,7 +69,7 @@ def make(prompt: str, aspect: str, seed: int, tick: Callable[[], None] = lambda:
                 if job:
                     break
                 if time.monotonic() > end:
-                    raise RuntimeError('A picture took too long.')
+                    raise RuntimeError('One step took too long.')
                 tick()
                 time.sleep(0.5)
         except BaseException:
@@ -81,11 +78,18 @@ def make(prompt: str, aspect: str, seed: int, tick: Callable[[], None] = lambda:
             raise
         if job['status']['status_str'] != 'success':
             why = next((m[1].get('exception_message', '') for m in job['status']['messages'] if m[0] == 'execution_error'), 'unknown error')
-            raise RuntimeError(f'ComfyUI could not make the picture: {why[:300]}')
-        img = next(i for o in job['outputs'].values() for i in o.get('images', []))
-        data = c.get('/view', params={'filename': img['filename'], 'subfolder': img['subfolder'], 'type': img['type']}).content
+            raise RuntimeError(f'ComfyUI could not finish: {why[:300]}')
+        made = next(i for o in job['outputs'].values() for i in o.get('images', []))
+        data = c.get('/view', params={'filename': made['filename'], 'subfolder': made['subfolder'], 'type': made['type']}).content
         c.post('/history', json={'delete': [pid]})
-    picture = Image.open(io.BytesIO(data)).convert('RGB')
+    return data
+
+
+def make(prompt: str, aspect: str, seed: int, tick: Callable[[], None] = lambda: None, limit: float = 1200) -> Image.Image:
+    tier = available()
+    if not tier:
+        raise services.NotInstalled('No picture model is installed. Please run the installer again.')
+    picture = Image.open(io.BytesIO(run(graph(tier, prompt, SIZES[tier][aspect], seed), tick, limit))).convert('RGB')
     lo, hi = zip(*picture.getextrema(), strict=True)
     if max(hi) - min(lo) < 12:
         raise RuntimeError('The picture came out blank.')

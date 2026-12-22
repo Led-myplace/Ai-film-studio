@@ -12,12 +12,17 @@ let proc;
 before(async () => {
   mkdirSync('dist', { recursive: true });
   execFileSync('node', [W, 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', state], { stdio: 'pipe', env: { ...process.env, CI: '1' } });
-  proc = spawn('node', [W, 'pages', 'dev', 'dist', '--port', String(PORT), '--persist-to', state, '--binding', `AGENT_TOKEN=${TOKEN}`, `SETUP_CODE=${CODE}`], { stdio: 'pipe', detached: true });
+  proc = spawn('node', [W, 'pages', 'dev', 'dist', '--port', String(PORT), '--persist-to', state, '--binding', `AGENT_TOKEN=${TOKEN}`, `SETUP_CODE=${CODE}`], { stdio: 'pipe', detached: process.platform !== 'win32' });
   let out = ''; proc.stdout.on('data', (d) => (out += d)); proc.stderr.on('data', (d) => (out += d));
   for (let i = 0; i < 90; i++) { try { if ((await fetch(`${BASE}/me`)).ok) return; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 500)); }
   throw new Error(`The local site did not start\n${out}`);
 }, { timeout: 60000 });
-after(() => { try { process.kill(-proc.pid); } catch { /* gone */ } });
+after(() => {
+  try {
+    if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(proc.pid), '/t', '/f'], { stdio: 'ignore' });
+    else process.kill(-proc.pid);
+  } catch { /* gone */ }
+});
 
 class Person {
   cookie = ''; csrf = '';

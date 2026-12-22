@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ASPECTS, CAPTIONS, DEFAULTS, DURATIONS, MAX_PROMPT, MAX_SCRIPT, MUSIC, RESOLUTIONS, STYLES, VOICES, price, scriptSeconds, type Options } from '../server/shared.ts';
+import { ASPECTS, CAPTIONS, DEFAULTS, DURATIONS, MAX_PROMPT, MAX_SCRIPT, MOTION, MUSIC, RESOLUTIONS, STYLES, VOICES, price, scriptSeconds, type Options } from '../server/shared.ts';
 import { api, go, setCsrf, span, type Job, type Me } from './api.ts';
 
 const IDEAS = [
@@ -67,6 +67,7 @@ export function Create({ me, reload }: { me: Me; reload: () => Promise<void> }) 
           </div></fieldset>}
         </div>
         <div className="row fields">
+          {me.server.motion && <Select id="motion" label="Movement" from={MOTION} value={d.o.motion} set={(v) => set('motion', v)} />}
           <Select id="voice" label="Voice" from={VOICES} value={d.o.voice} set={(v) => set('voice', v)} />
           <Select id="music" label="Music" from={MUSIC} value={d.o.music} set={(v) => set('music', v)} />
           <Select id="captions" label="Captions" from={CAPTIONS} value={d.o.captions} set={(v) => set('captions', v)} />

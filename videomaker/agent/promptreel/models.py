@@ -33,6 +33,12 @@ CATALOG: dict[str, dict] = {
             {'url': f'{HF}/Lykon/dreamshaper-8/resolve/main/text_encoder/model.fp16.safetensors', 'to': COMFY / 'text_encoders/dreamshaper8.safetensors', 'size': 247_000_000},
             {'url': f'{HF}/Lykon/dreamshaper-8/resolve/main/vae/diffusion_pytorch_model.fp16.safetensors', 'to': COMFY / 'vae/dreamshaper8.safetensors', 'size': 168_000_000},
             {'url': f'{HF}/latent-consistency/lcm-lora-sdv1-5/resolve/main/pytorch_lora_weights.safetensors', 'to': COMFY / 'loras/lcm-lora-sdv1-5.safetensors', 'size': 135_000_000}]},
+    'motion': {
+        'title': 'Wan 2.2 5B with FastWan', 'licence': 'Apache 2.0', 'job': 'Moving characters (graphics card with 6 GB or more)', 'tiers': ['motion'], 'files': [
+            {'url': f'{HF}/Kijai/WanVideo_comfy_fp8_scaled/resolve/main/TI2V/Wan2_2-TI2V-5B_fp8_e4m3fn_scaled_KJ.safetensors', 'to': COMFY / 'diffusion_models/wan2.2_ti2v_5b_fp8.safetensors', 'size': 5_280_000_000},
+            {'url': f'{HF}/Kijai/WanVideo_comfy/resolve/main/FastWan/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors', 'to': COMFY / 'loras/fastwan_5b.safetensors', 'size': 660_000_000},
+            {'url': f'{HF}/Comfy-Org/Wan-2.2/resolve/main/split_files/text_encoders/umt5_xxl_int8_convrot.safetensors', 'to': COMFY / 'text_encoders/umt5_xxl_int8.safetensors', 'size': 5_690_000_000},
+            {'url': f'{HF}/Comfy-Org/Wan-2.2/resolve/main/split_files/vae/wan2.2_vae.safetensors', 'to': COMFY / 'vae/wan2.2_vae.safetensors', 'size': 1_409_400_960}]},
 }
 
 Say = Callable[[str, float], None]
@@ -46,8 +52,8 @@ def installed(name: str) -> bool:
     return all(Path(f['to']).is_file() for f in CATALOG[name]['files'])
 
 
-def missing_bytes(tier: str) -> int:
-    return sum(f['size'] for n in wanted(tier) for f in CATALOG[n]['files'] if not Path(f['to']).is_file())
+def missing_bytes(names: list[str]) -> int:
+    return sum(f['size'] for n in names for f in CATALOG[n]['files'] if not Path(f['to']).is_file())
 
 
 def _pause(r: httpx.Response, attempt: int) -> float:

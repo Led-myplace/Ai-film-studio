@@ -4,11 +4,12 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
+import cv2
 import httpx
 import numpy as np
 import pytest
 
-from promptreel import agent, cloud, config, hardware, models, pictures, pipeline, render, services, sound, voice, writer
+from promptreel import agent, cloud, config, hardware, models, motion, pictures, pipeline, render, services, sound, voice, writer
 
 
 @pytest.fixture(autouse=True)
@@ -79,6 +80,31 @@ def test_a_film_is_the_right_size_and_length(home, aspect, style):
     render.film(shots, home / 'a.wav', home / 'a.mp4', size, style)
     facts = render.inspect(home / 'a.mp4')
     assert (facts['width'], facts['height']) == size and abs(facts['seconds'] - 3) < 0.15 and facts['codec'] == 'h264'
+
+
+def test_long_scenes_are_made_of_several_clips():
+    for seconds in (1.3, 4.9, 5.4, 12):
+        n = motion.pieces(seconds)
+        assert all(x % 4 == 1 and x <= motion.LONGEST for x in n) and sum(n) - len(n) + 1 >= seconds * motion.FPS
+
+
+def test_a_moving_clip_plays_in_the_film(home):
+    frames = [np.full((160, 96, 3), 20 + 4 * i, np.uint8) for i in range(49)]
+    v = cv2.VideoWriter(str(home / 'c.mp4'), cv2.VideoWriter_fourcc(*'mp4v'), 24, (96, 160))
+    for f in frames:
+        v.write(f)
+    v.release()
+    shot = render.Shot(frames[0], 0, 2, [('Go', 0.2, 0.6)], 0, (home / 'c.mp4',))
+    early, late = (render.frame_of(shot, t, (720, 1280)).mean() for t in (0.1, 1.9))
+    assert late > early + 100
+    render.write_wav(home / 'a.wav', np.zeros((96000, 2)) + 0.01, 48000)
+    render.film([shot], home / 'a.wav', home / 'm.mp4', (720, 1280), 'bold')
+    assert abs(render.inspect(home / 'm.mp4')['seconds'] - 2) < 0.1
+
+
+@pytest.mark.parametrize(('name', 'vram', 'ram', 'size'), [('NVIDIA GeForce RTX 2060', 6.0, 31.9, 'medium'), ('NVIDIA GeForce RTX 3060', 12, 32, 'full'), ('NVIDIA GeForce GTX 1650', 4, 16, None)])
+def test_motion_suits_the_graphics_card(name, vram, ram, size):
+    assert hardware.motion({'gpu': {'maker': 'nvidia', 'name': name, 'vramGb': vram}, 'ramGb': ram}) == size
 
 
 def test_captions_highlight_the_spoken_word():
