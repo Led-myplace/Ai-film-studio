@@ -103,15 +103,16 @@ def clean(text: str) -> str:
 def write(prompt: str, seconds: int) -> dict:
     """A plan for a prompt. The length is checked, and rewritten once if the narration is far off."""
     n, target = scene_count(seconds), round(seconds * WORDS_PER_SECOND)
-    ask = (f'Video idea: """{prompt}"""\n\nWrite a {seconds}-second video with exactly {n} scenes. The whole narration must be about {target} words, so about {round(target / n)} words in each scene. '
-           'Open with a line that makes people stop scrolling. Tell one clear story or idea with a satisfying last line.')
+    ask = (f'Video idea: """{prompt}"""\n\nWrite a {seconds}-second video with exactly {n} scenes. The whole narration must be about {target} words, so {round(target / n)} to {round(target / n) + 3} words in each scene. '
+           'Open with a line that makes people stop scrolling. Then something happens because of it, and the last scene completes exactly what the idea promises, with a line people remember. '
+           'Keep to the characters in the idea and add another only if the story needs one. Every line is a full, flowing sentence that follows from the line before.')
     best = None
     for attempt in range(3):
         plan = _ask(SYSTEM, ask if not best else ask + f'\nYour last draft had {best[1]} words of narration. It must have about {target}.', _schema(n, True), 400 + 170 * n)
         total = sum(words(s['narration']) for s in plan['scenes'])
         if all(s['narration'].strip() and s['picture'].strip() for s in plan['scenes']) and (not best or abs(total - target) < abs(best[1] - target)):
             best = (plan, total)
-        if best and abs(best[1] - target) <= target * 0.2:
+        if best and -0.1 * target <= best[1] - target <= target * 0.2:
             break
     if not best:
         raise RuntimeError('The script writer did not produce a usable script.')
@@ -131,7 +132,7 @@ def polish(plan: dict, idea: str) -> dict:
     fixed = _ask(EDITOR, f'The idea: {idea}\n\nThe lines:\n{listed}', schema, 200 + 60 * len(lines))['lines']
     for s, new in zip(plan['scenes'], fixed, strict=True):
         new = re.sub(r'^\d+[.)]\s*', '', clean(new))
-        if 0.6 <= words(new) / max(1, words(s['narration'])) <= 1.5:
+        if 0.85 <= words(new) / max(1, words(s['narration'])) <= 1.4:
             s['narration'] = new
     return plan
 

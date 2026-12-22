@@ -45,7 +45,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Free disk space on this throwaway machine
         run: |
-          cmd /c rmdir /s /q C:\Android
+          foreach ($d in 'C:\Android', 'C:\hostedtoolcache\windows\CodeQL', 'C:\Miniconda', 'C:\SeleniumWebDrivers', 'C:\Program Files\PostgreSQL', 'C:\Program Files\MongoDB', 'C:\tools', 'C:\ghcup', 'C:\Program Files (x86)\Windows Kits', 'C:\Program Files\dotnet', 'C:\Program Files\Microsoft Visual Studio') {
+            if ((Get-PSDrive C).Free -gt 34GB) { break }
+            if (Test-Path $d) { cmd /c rmdir /s /q "$d"; "$d gone, $([int]((Get-PSDrive C).Free / 1GB)) GB free" }
+          }
           Get-PSDrive C
           exit 0
       - name: Install with install.ps1

@@ -11,6 +11,7 @@ from . import config, hardware
 
 COMFY_URL, OLLAMA_URL = 'http://127.0.0.1:18188', 'http://127.0.0.1:18134'
 _running: dict[str, subprocess.Popen] = {}
+_adopted: set[str] = set()
 
 
 class NotInstalled(RuntimeError):
@@ -60,6 +61,11 @@ def up(url: str) -> bool:
 def start(name: str, wait: float = 240) -> None:
     probe = f'{COMFY_URL}/system_stats' if name == 'comfy' else f'{OLLAMA_URL}/api/version'
     if up(probe):
+        if name == 'comfy' and name not in _running and not _adopted:
+            # Left over from a run that was closed in the middle: it may still be working for nobody.
+            _adopted.add(name)
+            httpx.post(f'{COMFY_URL}/queue', json={'clear': True}, timeout=30)
+            httpx.post(f'{COMFY_URL}/interrupt', timeout=30)
         return
     command = comfy_command() if name == 'comfy' else ollama_command()
     env = {**os.environ, 'OLLAMA_HOST': '127.0.0.1:18134', 'OLLAMA_MODELS': str(config.MODELS / 'ollama'), 'OLLAMA_NO_CLOUD': '1', 'HF_HUB_OFFLINE': '1', 'PYTHONIOENCODING': 'utf-8'}

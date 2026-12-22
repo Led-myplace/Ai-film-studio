@@ -63,14 +63,21 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
         d = len(a) / voice.RATE + gap
         times.append((at, at + d))
         at += d
+    # Never shorter than asked: the last picture stays a little longer, or every pause does if much is missing.
+    short = o['seconds'] + 0.1 - (at + 0.65) if job['mode'] == 'prompt' else 0
+    if short > 1:
+        each = short / len(times)
+        times = [(a + i * each, b + (i + 1) * each) for i, (a, b) in enumerate(times)]
+        at, short = at + short, 0
+    total = at + 0.65 + max(0, short)
+    starts = [t[0] for t in times]
     times[0] = (0.0, times[0][1])
-    total = at + 0.65
     times[-1] = (times[-1][0], total)
 
     # 3. The pictures.
     moving = o.get('motion', 'characters') == 'characters' and motion.available()
     size = render.OUT[o['resolution']][o['aspect']]
-    seed, shots, starts = zlib.crc32(job['id'].encode()), [], [0.25] + [t[0] for t in times[1:]]
+    seed, shots = zlib.crc32(job['id'].encode()), []
     for i, s in enumerate(scenes):
         f, p, note = work / f'{i}.png', 20 + round((15 if moving else 55) * i / len(scenes)), f'Making picture {i + 1} of {len(scenes)}'
         report('pictures', p, note)
