@@ -24,6 +24,8 @@ export async function detectHardware(outDir) {
     whisper: await has('whisper', ['--help']),
     python: await has(python, ['--version']),
   };
+  // This worker version can render the 3D storybook look (AI pictures from the server + camera motion).
+  tools.storybook = tools.ffmpeg && tools.ffprobe;
   return {
     gpus,
     cpuModel: os.cpus()[0]?.model ?? 'unknown',

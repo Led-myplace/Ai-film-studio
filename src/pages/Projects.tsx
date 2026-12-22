@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Plus, Film, PauseCircle } from 'lucide-react';
+import { Plus, Film, PauseCircle, Sparkles } from 'lucide-react';
+import { NewFilmStart } from './NewFilm';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { fmtDate } from '@/lib/utils';
-import { EmptyState, PageHeader } from '@/components/common';
+import { PageHeader } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Field, Input, Select, Textarea } from '@/components/ui/input';
@@ -19,15 +20,23 @@ export default function ProjectsPage() {
   const [open, setOpen] = useState(false);
   return (
     <div>
-      <PageHeader title={t('projects.title')} description="Films and series you own or collaborate on." icon="Video" actions={<Button onClick={() => setOpen(true)}><Plus /> {t('projects.new')}</Button>} />
       <Loadable state={state}>
         {(d) => d.projects.length === 0 ? (
-          <EmptyState icon="Video" title={t('projects.empty')} description={t('projects.emptyHint')} action={<Button onClick={() => setOpen(true)}><Plus /> {t('projects.new')}</Button>} />
+          // First visit: welcome, one sentence about the app, the input, templates. No questionnaire.
+          <>
+            <NewFilmStart welcome />
+            <p className="text-center text-xs text-muted-foreground">Prefer to start from a screenplay? <button type="button" className="text-primary underline" onClick={() => setOpen(true)}>Set up a project by hand</button>.</p>
+          </>
         ) : (
+          <>
+          <PageHeader title={t('nav.myFilms')} description="Films and series you own or collaborate on." icon="Video" actions={<>
+            <Button variant="outline" onClick={() => setOpen(true)}><Plus /> {t('projects.new')}</Button>
+            <Button asChild><Link to="/new"><Sparkles /> {t('nav.newFilm')}</Link></Button>
+          </>} />
           <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {d.projects.map((p) => (
               <li key={p.id}>
-                <Link to={`/projects/${p.id}`} className="block h-full rounded-2xl border bg-card/70 p-5 transition hover:border-primary/50">
+                <Link to={`/films/${p.id}`} className="block h-full rounded-2xl border bg-card/70 p-5 transition hover:border-primary/50">
                   <div className="mb-2 flex items-center gap-2">
                     <Film className="h-4 w-4 text-primary" />
                     <span className="truncate font-semibold">{p.title}</span>
@@ -44,6 +53,7 @@ export default function ProjectsPage() {
               </li>
             ))}
           </ul>
+          </>
         )}
       </Loadable>
       <NewProject open={open} onOpenChange={setOpen} />

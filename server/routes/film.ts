@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { aiConfigured } from '../nvidia';
-import { getProjectFile, putFile, sniffImage } from '../storage';
+import { imagesConfigured } from '../images';
+import { deleteProjectFiles, getProjectFile, putFile, sniffImage } from '../storage';
 import { rateLimit } from '../auth';
 import { body, fail, newId, now, parse, parsePatch, randomToken, safeJson, sha256 } from '../util';
 import { enrichCast, reviewStory, writeScreenplay } from '../film/ai';
@@ -12,10 +13,10 @@ import { schedule } from '../film/departments';
 import { parseFountain } from '../film/fountain';
 import { APPROVAL_PERMISSION, can, FAIR_USE, frameSize, PLATFORM_PRESETS, ROLES, type Permission, type Role } from '../film/policy';
 import {
-  assertUnlocked, audit, event, getPlans, notifyProject, projectAccess, roleIn, sceneAccess, snapshot, touchProject, VERSIONED, writePlan,
+  aiFairUse, assertUnlocked, audit, event, getPlans, notifyProject, projectAccess, roleIn, sceneAccess, snapshot, touchProject, VERSIONED, writePlan,
   type PlanRow, type ProjectRow, type SceneRow,
 } from '../film/repo';
-import { loadCast, loadEpisode, preproduceEpisode, projectContinuity, qcScene, scenePackage, syncScenes, validateEpisode, type CharacterRow, type CostumeRow, type EpisodeRow } from '../film/service';
+import { loadCast, loadEpisode, preproduceEpisode, saveScreenplayVersion, projectContinuity, qcScene, scenePackage, syncScenes, validateEpisode, type CharacterRow, type CostumeRow, type EpisodeRow } from '../film/service';
 import { referenceSheet } from '../film/sheets';
 import { DEPARTMENTS, type CharacterIdentity, type Costume, type ParsedScene, type RenderMeasurements, type StoryReport } from '../film/types';
 
@@ -75,7 +76,7 @@ film.get('/projects/:id', async (c) => {
   const { results: states } = await c.env.DB.prepare('SELECT status, COUNT(*) AS n FROM scenes WHERE project_id = ? GROUP BY status').bind(project.id).all();
   const { results: jobs } = await c.env.DB.prepare("SELECT status, COUNT(*) AS n FROM jobs WHERE project_id = ? AND created_at > ? GROUP BY status").bind(project.id, now() - 7 * 86400_000).all();
   const pending = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM scene_plans WHERE project_id = ? AND status = 'proposed' AND department = 'storyboard'").bind(project.id).first<{ n: number }>();
-  return c.json({ project: { ...project, settings: safeJson(project.settings, {}) }, role, permissions: permissionsFor(role), episodes, sceneStates: states, jobs, pendingStoryboards: pending?.n ?? 0, aiConfigured: aiConfigured(c.env) });
+  return c.json({ project: { ...project, settings: safeJson(project.settings, {}) }, role, permissions: permissionsFor(role), episodes, sceneStates: states, jobs, pendingStoryboards: pending?.n ?? 0, aiConfigured: aiConfigured(c.env), videoAvailable: await videoRendererOnline(c.env), storybookAvailable: imagesConfigured(c.env) && (await workerOnlineWith(c.env, 'storybook')) });
 });
 
 function permissionsFor(role: Role) {
@@ -89,11 +90,14 @@ film.patch('/projects/:id', async (c) => {
     settings: z.object({
       autoRegenerate: z.enum(['off', 'ask', 'auto']).optional(),
       regenerateChecks: z.array(z.string().max(40)).max(14).optional(),
-      renderer: z.enum(['animatic', 'video']).optional(),
+      renderer: z.enum(['animatic', 'storybook', 'video']).optional(),
+      visualStyle: z.string().trim().max(400).optional(),
       export: z.record(z.string(), z.unknown()).optional(),
     }).optional(),
   }), await body(c.req));
-  const settings = { ...safeJson<Record<string, unknown>>(project.settings, {}), ...(input.settings ?? {}) };
+  const settings: Record<string, unknown> = { ...safeJson<Record<string, unknown>>(project.settings, {}), ...(input.settings ?? {}) };
+  // Remember that a person picked the renderer, so the film assistant never changes it for them.
+  if (input.settings?.renderer && input.settings.renderer !== safeJson<{ renderer?: string }>(project.settings, {}).renderer) settings.rendererChosen = true;
   await c.env.DB.prepare(
     'UPDATE projects SET title = ?, logline = ?, genre = ?, format = ?, film_language = ?, secondary_language = ?, era = ?, commercial = ?, settings = ?, updated_at = ? WHERE id = ?',
   ).bind(input.title ?? project.title, input.logline ?? project.logline, input.genre ?? project.genre, input.format ?? project.format, input.filmLanguage ?? project.film_language,
@@ -106,6 +110,7 @@ film.delete('/projects/:id', async (c) => {
   const { project } = await projectAccess(c, c.req.param('id'), 'delete_project');
   const input = parse(z.object({ confirm: z.string() }), await body(c.req));
   if (input.confirm !== project.title) fail(400, 'Type the project title exactly to confirm deletion.', 'confirm');
+  await deleteProjectFiles(c.env, project.id);
   await c.env.DB.prepare('DELETE FROM projects WHERE id = ?').bind(project.id).run();
   await audit(c.env, c.get('user').id, project.id, 'project.delete', 'project', project.id, project.title);
   return c.json({ ok: true });
@@ -229,23 +234,17 @@ film.put('/episodes/:id/screenplay', async (c) => {
   const { ep, sp, project } = await episodeAccess(c, c.req.param('id'), 'edit_story');
   assertUnlocked(sp, 'The screenplay');
   const input = parse(z.object({ body: z.string().max(400_000), note: z.string().max(300).default(''), source: z.enum(['user', 'ai']).default('user') }), await body(c.req));
-  if (input.body === sp.body) return c.json({ ok: true, unchanged: true, conflicts: [] });
-  await snapshot(c.env, project.id, 'screenplay', sp.id, sp.version, { body: sp.body, status: sp.status }, u.id, 'before edit');
-  await c.env.DB.prepare("UPDATE screenplays SET body = ?, status = 'draft', validation = NULL, validated_at = NULL, version = version + 1, updated_by = ?, updated_at = ? WHERE id = ?").bind(input.body, u.id, now(), sp.id).run();
-  await snapshot(c.env, project.id, 'screenplay', sp.id, sp.version + 1, { body: input.body, status: 'draft' }, u.id, input.note || (input.source === 'ai' ? 'AI Writer draft' : 'edited'));
-  const parsed = parseFountain(input.body);
-  const { conflicts } = await syncScenes(c.env, project, ep, parsed, u.id);
-  await touchProject(c.env, project.id);
-  await notifyProject(c.env, project.id, 'shared_update', `Screenplay updated: ${project.title}`, `${u.username} edited the screenplay (${parsed.scenes.length} scenes).`, `/projects/${project.id}/episodes/${ep.id}`, u.id);
-  return c.json({ ok: true, version: sp.version + 1, scenes: parsed.scenes.length, characters: parsed.characters, conflicts });
+  const r = await saveScreenplayVersion(c.env, { project, ep, sp, body: input.body, userId: u.id, username: u.username, note: input.note || (input.source === 'ai' ? 'AI Writer draft' : 'edited') });
+  if (r.unchanged) return c.json({ ok: true, unchanged: true, conflicts: [] });
+  return c.json({ ok: true, version: r.version, scenes: r.scenes, characters: r.characters, conflicts: r.conflicts });
 });
 
 film.post('/episodes/:id/screenplay/generate', async (c) => {
   const u = c.get('user');
   const { ep, sp, project } = await episodeAccess(c, c.req.param('id'), 'edit_story');
   assertUnlocked(sp, 'The screenplay');
-  const rl = await rateLimit(c.env, `ai:${u.id}`, FAIR_USE.aiCallsPerHour, 3600_000);
-  if (!rl.ok) fail(429, `AI fair-use limit reached (${FAIR_USE.aiCallsPerHour} calls per hour). Try again in ${Math.ceil(rl.retryAfter / 60)} minutes.`, 'rate_limited');
+  const limited = await aiFairUse(c.env, u.id);
+  if (limited) fail(429, limited, 'rate_limited');
   const input = parse(z.object({ idea: z.string().trim().min(10).max(4000), minutes: z.number().min(1).max(60).default(5) }), await body(c.req));
   const prev = await c.env.DB.prepare('SELECT synopsis FROM episodes WHERE project_id = ? AND number < ? ORDER BY number DESC LIMIT 2').bind(project.id, ep.number).all<{ synopsis: string }>();
   const { rows } = await loadCast(c.env, project.id);
@@ -269,7 +268,9 @@ film.post('/episodes/:id/screenplay/validate', async (c) => {
   let extra: StoryReport['issues'] = [];
   let aiNotice: string | null = null;
   if (ai) {
+    const limited = aiConfigured(c.env) ? await aiFairUse(c.env, u.id) : null;
     if (!aiConfigured(c.env)) aiNotice = 'AI review skipped: the AI service is not configured. The rules-based check ran.';
+    else if (limited) aiNotice = `AI review skipped: ${limited} The rules-based check ran.`;
     else {
       try { extra = await reviewStory(c.env, sp.body); } catch (e) { aiNotice = `AI review failed: ${e instanceof Error ? e.message : 'unknown error'}. The rules-based check ran.`; }
     }
@@ -305,7 +306,9 @@ film.post('/projects/:id/casting/run', async (c) => {
   let aiNotice: string | null = null;
   let enriched: Record<string, Partial<CharacterIdentity>> = {};
   if (ai && res.proposals.length) {
+    const limited = aiConfigured(c.env) ? await aiFairUse(c.env, u.id) : null;
     if (!aiConfigured(c.env)) aiNotice = 'AI casting skipped: AI service not configured. Rules-based proposals were created.';
+    else if (limited) aiNotice = `AI casting skipped: ${limited} Rules-based proposals were created.`;
     else try { enriched = await enrichCast(c.env, full, res.proposals.map((p) => p.name), project.era); } catch (e) { aiNotice = `AI casting failed: ${e instanceof Error ? e.message : 'error'}. Rules-based proposals were created.`; }
   }
   const t = now();
@@ -413,7 +416,7 @@ film.get('/assets', async (c) => {
   await projectAccess(c, m[1], 'read');
   const f = await getProjectFile(c.env, key);
   if (!f) fail(404, 'File not found in storage.', 'not_found');
-  return new Response(f.data, { headers: { 'content-type': f.mime, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff', 'content-disposition': c.req.query('download') ? `attachment; filename="${key.split('/').pop()}"` : 'inline' } });
+  return new Response(f.data, { headers: { 'content-type': f.mime, 'content-length': String(f.size), 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff', 'content-disposition': c.req.query('download') ? `attachment; filename="${key.split('/').pop()}"` : 'inline' } });
 });
 
 film.post('/characters/:id/costumes', async (c) => {
@@ -711,19 +714,40 @@ film.get('/projects/:id/approvals', async (c) => {
 async function queueRender(c: Parameters<typeof projectAccess>[0], project: ProjectRow, scene: SceneRow) {
   const pkg = await scenePackage(c.env, scene.id);
   if (!pkg) fail(409, `Scene ${scene.number} has no pre-production pack yet.`, 'no_package');
+  const sceneMs = pkg.pkg.performance?.durationMs ?? pkg.pkg.breakdown?.estDurationMs ?? 0;
+  if (sceneMs > FAIR_USE.maxSceneSeconds * 1000)
+    fail(409, `Scene ${scene.number} runs about ${Math.round(sceneMs / 60000)} minutes, over the ${FAIR_USE.maxSceneSeconds / 60}-minute fair-use limit per scene. Split it into shorter scenes in the screenplay.`, 'scene_too_long');
   const plans = await getPlans(c.env, scene.id);
   if (plans.storyboard?.status !== 'approved') fail(409, `Approve the storyboard for scene ${scene.number} before generating video.`, 'storyboard_not_approved');
   if (project.paused) fail(409, 'Production is paused. Resume it to queue renders.', 'paused');
   const active = await c.env.DB.prepare("SELECT id FROM jobs WHERE scene_id = ? AND kind = 'render_scene' AND status IN ('queued', 'leased')").bind(scene.id).first();
   if (active) fail(409, `Scene ${scene.number} is already rendering.`, 'already_queued');
   const settings = safeJson<{ renderer?: string }>(project.settings, {});
-  const requires = settings.renderer === 'video' ? ['video:i2v', 'mix'] : ['animatic', 'mix'];
+  if (settings.renderer === 'video' && !(await videoRendererOnline(c.env)))
+    fail(409, 'No connected render worker can generate AI video yet, so this scene would wait forever. Switch the renderer to "Animatic" in Project settings, or connect a GPU worker with a video model.', 'video_unavailable');
+  if (settings.renderer === 'storybook') {
+    if (!imagesConfigured(c.env)) fail(409, 'The 3D storybook look needs AI pictures, and no picture service (Cloudflare Workers AI or NVIDIA) is set up on the server. Switch the renderer to "Animatic" in Project settings.', 'images_unavailable');
+    if (!(await workerOnlineWith(c.env, 'storybook'))) fail(409, 'No connected render worker can make the 3D storybook look yet. Update the render worker to the latest version and start it, or switch the renderer to "Animatic" in Project settings.', 'storybook_unavailable');
+  }
+  const requires = settings.renderer === 'video' ? ['video:i2v', 'mix'] : settings.renderer === 'storybook' ? ['storybook', 'mix'] : ['animatic', 'mix'];
   const id = newId('job_');
   await c.env.DB.prepare("INSERT INTO jobs (id, project_id, scene_id, kind, payload, requires, status, priority, max_attempts, created_by, created_at) VALUES (?, ?, ?, 'render_scene', ?, ?, 'queued', 0, 3, ?, ?)")
     .bind(id, project.id, scene.id, JSON.stringify({ sceneNumber: scene.number }), JSON.stringify(requires), c.get('user').id, now()).run();
   await c.env.DB.prepare("UPDATE scenes SET status = 'queued', updated_at = ? WHERE id = ?").bind(now(), scene.id).run();
   await event(c.env, 'render_queued', { scene: scene.number, renderer: settings.renderer ?? 'animatic' }, { projectId: project.id, sceneId: scene.id, userId: c.get('user').id });
   return id;
+}
+
+/** True when a worker seen in the last 2 minutes advertises this capability. */
+async function workerOnlineWith(env: AppEnv['Bindings'], cap: 'storybook') {
+  const row = await env.DB.prepare('SELECT COUNT(*) AS n FROM workers WHERE status != \'disabled\' AND last_seen_at > ? AND capabilities LIKE ?').bind(now() - 2 * 60_000, `%"${cap}"%`).first<{ n: number }>();
+  return (row?.n ?? 0) > 0;
+}
+
+/** True when a worker seen in the last 2 minutes reports a real AI video runner (not just a GPU). */
+async function videoRendererOnline(env: AppEnv['Bindings']) {
+  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM workers WHERE status != 'disabled' AND last_seen_at > ? AND capabilities LIKE '%\"video:i2v\"%'").bind(now() - 2 * 60_000).first<{ n: number }>();
+  return (row?.n ?? 0) > 0;
 }
 
 async function renderQuota(c: Parameters<typeof projectAccess>[0], n: number) {
@@ -854,7 +878,7 @@ film.get('/renders/:id/download', async (c) => {
   const f = await getProjectFile(c.env, r.asset_key);
   if (!f) fail(404, 'File missing from storage.', 'not_found');
   const ext = r.asset_key.split('.').pop();
-  return new Response(f.data, { headers: { 'content-type': f.mime, 'content-disposition': `attachment; filename="${r.kind}-${c.req.param('id')}.${ext}"`, 'x-content-type-options': 'nosniff', 'cache-control': 'private, no-store' } });
+  return new Response(f.data, { headers: { 'content-type': f.mime, 'content-length': String(f.size), 'content-disposition': `attachment; filename="${r.kind}-${c.req.param('id')}.${ext}"`, 'x-content-type-options': 'nosniff', 'cache-control': 'private, no-store' } });
 });
 
 // ======================= Comments, production notes =======================

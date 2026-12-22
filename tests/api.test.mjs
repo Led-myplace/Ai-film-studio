@@ -214,6 +214,33 @@ test('render workers: concurrent leasing never hands one job to two workers', as
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.ok(r.data.capabilities.includes('animatic'));
   }
+  // A GPU alone is not an AI video generator: no video runner, no "video:i2v" capability,
+  // and a project set to the AI video renderer is told so instead of queueing a job that never runs.
+  r = await admin.api('/worker/hello', { json: { hardware: { ...HW, gpus: [{ name: 'RTX 3060', vramGb: 12 }] }, version: 'test' }, bearer: tokens[2] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.ok(r.data.capabilities.includes('gpu'));
+  assert.ok(!r.data.capabilities.includes('video:i2v'), 'GPU without a video runner must not advertise AI video');
+  r = await admin.api(`/film/projects/${ctx.projectId}`);
+  assert.equal(r.data.videoAvailable, false);
+  r = await admin.api(`/film/projects/${ctx.projectId}`, { method: 'PATCH', json: { settings: { renderer: 'video' } } });
+  assert.equal(r.status, 200);
+  r = await admin.api(`/film/episodes/${ctx.episodeId}/render`, { json: {} });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.code, 'video_unavailable');
+  r = await admin.api(`/film/projects/${ctx.projectId}/jobs`);
+  assert.equal(r.data.jobs.filter((j) => j.kind === 'render_scene').length, 0, 'no job was queued');
+  // Same for the 3D storybook look: these workers run an old version that does not report it.
+  assert.ok(!r.data.capabilities?.includes('storybook'));
+  r = await admin.api(`/film/projects/${ctx.projectId}`, { method: 'PATCH', json: { settings: { renderer: 'storybook' } } });
+  assert.equal(r.status, 200);
+  r = await admin.api(`/film/projects/${ctx.projectId}`);
+  assert.equal(r.data.storybookAvailable, false);
+  r = await admin.api(`/film/episodes/${ctx.episodeId}/render`, { json: {} });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.code, 'storybook_unavailable');
+  r = await admin.api(`/film/projects/${ctx.projectId}`, { method: 'PATCH', json: { settings: { renderer: 'animatic' } } });
+  assert.equal(r.status, 200);
+  r = await admin.api('/worker/hello', { json: { hardware: HW, version: 'test' }, bearer: tokens[2] });
   // The selected TTS for a commercial project must not be the non-commercial XTTS model.
   // Queue both approved scenes, then lease from three workers at once, many times.
   r = await admin.api(`/film/episodes/${ctx.episodeId}/render`, { json: {} });
@@ -300,6 +327,193 @@ test('a real render worker renders the scenes, QC runs on real measurements, and
   assert.ok(r.data.renderedScenes >= 2);
   r = await admin.api('/admin/analytics/infrastructure');
   assert.equal(r.data.infrastructureExpense, null, 'no invented costs without real rates');
+});
+
+test('3D storybook: AI pictures come from the server, move with the planned camera, and test pictures are labelled', { timeout: 600_000 }, async () => {
+  const STUB = 'http://127.0.0.1:9911';
+  const stubImages = async () => (await (await fetch(`${STUB}/__images`)).json()).images;
+  const before = (await stubImages()).length;
+  // Like a free NVIDIA account without FLUX.2: the server falls back to FLUX.1 [schnell].
+  await fetch(`${STUB}/__mode`, { method: 'POST', body: 'klein404' });
+  let r = await admin.api(`/film/projects/${ctx.projectId}`, { method: 'PATCH', json: { settings: { renderer: 'storybook', visualStyle: 'STUBSTYLE 3D animated' } } });
+  assert.equal(r.status, 200);
+  r = await admin.api(`/film/episodes/${ctx.episodeId}`);
+  const scene = r.data.scenes[0];
+  const dataDir = await mkdtemp(join(tmpdir(), 'afs-sb-'));
+  const logs = [];
+  const w = createWorker({ api: `${BASE}/api`, token: ctx.workerTokens[0], dataDir, log: (m) => logs.push(m) });
+  await w.loop({ once: true, idleMs: 300 }); // hello: this worker version reports the storybook renderer
+  r = await admin.api(`/film/projects/${ctx.projectId}`);
+  assert.equal(r.data.storybookAvailable, true);
+  r = await admin.api(`/film/scenes/${scene.id}/render`, { json: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  try { await w.loop({ once: true, idleMs: 300 }); } finally { await fetch(`${STUB}/__mode`, { method: 'POST', body: 'ok' }); }
+  r = await admin.api(`/film/scenes/${scene.id}`);
+  const video = r.data.renders.find((x) => x.kind === 'scene_animatic');
+  assert.ok(video, `scene render stored\n${logs.join('\n')}`);
+  const m = video.meta.measurements;
+  assert.equal(m.renderer, 'storybook-mock-pictures', 'test pictures are never reported as AI pictures');
+  assert.ok(video.meta.warnings.some((x) => /placeholder/.test(x)), 'the render says its pictures are placeholders');
+  assert.ok(m.pictures.length >= 1 && m.pictures.every((p) => p.model === 'black-forest-labs/flux.1-schnell' && p.mock));
+  assert.ok(m.durationMs > 1000);
+  const made = (await stubImages()).slice(before);
+  assert.equal(made.length, m.pictures.length, 'one picture per shot');
+  assert.ok(made.every((im) => im.prompt.startsWith('STUBSTYLE 3D animated') && im.width === 1024), 'the project style leads every prompt');
+  // Rendering again reuses the cached pictures: no new AI calls.
+  r = await admin.api(`/film/scenes/${scene.id}/render`, { json: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  await w.loop({ once: true, idleMs: 300 });
+  assert.equal((await stubImages()).length - before, made.length, 'cached pictures are not paid for twice');
+  r = await admin.api(`/film/projects/${ctx.projectId}`, { method: 'PATCH', json: { settings: { renderer: 'animatic' } } });
+});
+
+/** Reads a Server-Sent Events response into [{event, data}]. Optionally stops (aborts) after `stopAfter` deltas. */
+async function sse(who, path, json, { stopAfter } = {}) {
+  const ctl = new AbortController();
+  const res = await fetch(BASE + '/api' + path, { method: 'POST', signal: ctl.signal, headers: { cookie: who.s.cookie, 'x-csrf-token': who.s.csrf, 'content-type': 'application/json' }, body: JSON.stringify(json) });
+  if (!(res.headers.get('content-type') || '').includes('text/event-stream')) return { status: res.status, data: await res.json(), events: [] };
+  const events = [];
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let deltas = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        const ev = /^event: (.*)$/m.exec(block)?.[1] ?? 'message';
+        const data = JSON.parse(/^data: (.*)$/m.exec(block)?.[1] ?? 'null');
+        events.push({ event: ev, data });
+        if (ev === 'delta' && stopAfter && ++deltas >= stopAfter) {
+          // What the Stop button does: tell the server, then stop reading.
+          const start = events.find((e) => e.event === 'start');
+          const st = await fetch(BASE + `/api/chat/messages/${start.data.assistantId}/stop`, { method: 'POST', headers: { cookie: who.s.cookie, 'x-csrf-token': who.s.csrf, 'content-type': 'application/json' }, body: '{}' });
+          ctl.abort();
+          return { status: res.status, events, stopped: st.status === 200 };
+        }
+      }
+    }
+  } catch (e) { if (e.name !== 'AbortError') throw e; }
+  return { status: res.status, events };
+}
+
+test('chat workspace: streamed assistant, film plan, proposals, edits, stop, regenerate, isolation', { timeout: 120_000 }, async () => {
+  let r = await admin.api('/film/projects', { json: { title: 'Chat film (test)' } });
+  assert.equal(r.status, 200);
+  const pid = r.data.id;
+  r = await admin.api(`/chat/projects/${pid}`);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.messages, []);
+  assert.equal(r.data.plan, null);
+  // Isolation: outsiders cannot see it, and cannot post into another user's project.
+  r = await outsider.api(`/chat/projects/${pid}`);
+  assert.equal(r.status, 404);
+  r = await sse(outsider, `/chat/projects/${pid}/messages`, { content: 'hello there friend' });
+  assert.equal(r.status, 404);
+  // A viewer of a project can read its chat but not write to it.
+  r = await viewer.api(`/chat/projects/${ctx.projectId}`);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.canEdit, false);
+  r = await sse(viewer, `/chat/projects/${ctx.projectId}/messages`, { content: 'make it vertical please' });
+  assert.equal(r.status, 403);
+
+  // Too little to go on: one simple question, no plan.
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'a film' });
+  assert.equal(r.status, 200);
+  let done = r.events.find((e) => e.event === 'done');
+  assert.ok(done, JSON.stringify(r.events.slice(-2)));
+  assert.equal(done.data.message.action, 'question');
+  assert.equal(done.data.plan, null);
+  const deltas = r.events.filter((e) => e.event === 'delta').map((e) => e.data.text).join('');
+  assert.ok(deltas.includes('STUB'), 'reply streamed in pieces');
+  assert.ok(!deltas.includes('<<<ACTION'), 'action marker never shown');
+
+  // A real description: the plan is created and shown before anything is generated.
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'Create a 60-second cinematic perfume advert in Paris at night' });
+  done = r.events.find((e) => e.event === 'done');
+  assert.equal(done.data.message.action, 'plan_created');
+  assert.equal(done.data.plan.version, 1);
+  assert.equal(done.data.plan.data.scenes.length, 3);
+  r = await admin.api(`/film/projects/${pid}/jobs`);
+  assert.equal(r.data.jobs.length, 0, 'no generation job was started by planning');
+
+  // A one-scene edit is a proposal that names only that scene; nothing changes until it is applied.
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'Make the lighting in scene 2 darker' });
+  done = r.events.find((e) => e.event === 'done');
+  const proposalMsg = done.data.message;
+  assert.equal(proposalMsg.action, 'edit_proposed');
+  assert.deepEqual(proposalMsg.proposal.changes.scenesChanged, [2]);
+  assert.deepEqual(proposalMsg.proposal.changes.film, []);
+  r = await admin.api(`/chat/projects/${pid}`);
+  assert.equal(r.data.plan.version, 1, 'not applied yet');
+  r = await admin.api(`/chat/messages/${proposalMsg.id}/apply`, { json: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.plan.version, 2);
+  assert.equal(r.data.plan.data.scenes[1].lighting, 'dark, single candle');
+  assert.equal(r.data.plan.data.scenes[0].lighting, 'golden street lamps', 'other scenes untouched');
+  r = await admin.api(`/chat/messages/${proposalMsg.id}/apply`, { json: {} });
+  assert.equal(r.status, 409, 'a proposal applies once');
+
+  // A stale proposal (plan changed since) is refused.
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'Make the video vertical' });
+  const vertical = r.events.find((e) => e.event === 'done').data.message;
+  assert.deepEqual(vertical.proposal.changes.film, ['aspectRatio']);
+  r = await admin.api(`/chat/projects/${pid}`);
+  const plan2 = r.data.plan;
+  r = await admin.api(`/chat/projects/${pid}/plan`, { method: 'PUT', json: { plan: { ...plan2.data, title: 'Renamed by hand' }, version: plan2.version } });
+  assert.equal(r.status, 200);
+  r = await admin.api(`/chat/projects/${pid}/plan`, { method: 'PUT', json: { plan: plan2.data, version: plan2.version } });
+  assert.equal(r.status, 409, 'old version cannot overwrite a newer one');
+  r = await admin.api(`/chat/messages/${vertical.id}/apply`, { json: {} });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.code, 'stale');
+
+  // Invalid plan from the model: reported, nothing saved.
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'STUB_INVALID please' });
+  done = r.events.find((e) => e.event === 'done');
+  assert.ok(done.data.message.error, 'invalid plan is reported');
+  assert.equal(done.data.plan.data.title, 'Renamed by hand');
+
+  // Regenerate replaces the last answer; edit replaces a prompt and what came after it.
+  r = await sse(admin, `/chat/messages/${done.data.message.id}/regenerate`, {});
+  assert.ok(r.events.find((e) => e.event === 'done'));
+  r = await admin.api(`/chat/projects/${pid}`);
+  const before = r.data.messages.length;
+  const firstUser = r.data.messages.find((m) => m.role === 'user');
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'what music fits?', editOf: firstUser.id });
+  assert.ok(r.events.find((e) => e.event === 'done'));
+  r = await admin.api(`/chat/projects/${pid}`);
+  assert.equal(r.data.messages.length, 2, `edited prompt replaces the rest of the conversation (was ${before})`);
+  assert.equal(r.data.plan.data.title, 'Renamed by hand', 'the saved plan is kept');
+
+  // Stop generation: the partial answer is kept and marked stopped; a duplicate send while busy is refused.
+  r = await sse(admin, `/chat/projects/${pid}/messages`, { content: 'STUB_SLOW tell me a long story' }, { stopAfter: 3 });
+  assert.ok(r.stopped);
+  let last;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((ok) => setTimeout(ok, 250));
+    r = await admin.api(`/chat/projects/${pid}`);
+    last = r.data.messages.at(-1);
+    if (last.status !== 'pending') break;
+  }
+  assert.equal(last.status, 'stopped', JSON.stringify(last));
+  // The stopped answer is not continued in the background.
+  await new Promise((ok) => setTimeout(ok, 2500));
+  r = await admin.api(`/chat/projects/${pid}`);
+  assert.equal(r.data.messages.at(-1).status, 'stopped');
+  assert.ok(!r.data.messages.at(-1).content.includes('word199'), 'model call was cancelled');
+
+  // The plan becomes a screenplay the existing pipeline understands.
+  r = await admin.api(`/chat/projects/${pid}/plan/screenplay`, { json: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.scenes, 3);
+  assert.ok(r.data.characters.includes('MAYA'));
+  r = await admin.api(`/film/episodes/${r.data.episodeId}`);
+  assert.equal(r.status, 200);
 });
 
 test('legal: consents, reports, account export and deletion', async () => {

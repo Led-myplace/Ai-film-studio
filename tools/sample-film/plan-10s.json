@@ -1,0 +1,95 @@
+{
+  "title": "The Red Umbrella",
+  "concept": "A stranger in the rain is sheltered by a woman with a red umbrella. They fall in love, are separated, and meet again five years later at the same bus stop.",
+  "genre": "romance",
+  "durationSec": 10,
+  "aspectRatio": "16:9",
+  "visualStyle": "3D animated feature film still, stylised cartoon characters with expressive eyes, soft global illumination, cinematic depth of field, highly detailed, the red umbrella is the brightest colour",
+  "characters": [
+    {
+      "name": "ARJUN",
+      "description": "a young Indian man in his late 20s with short black hair and light stubble, wearing a grey hoodie and dark jeans"
+    },
+    {
+      "name": "MEERA",
+      "description": "a young Indian woman in her late 20s with long dark wavy hair and a warm smile, wearing a mustard yellow coat"
+    }
+  ],
+  "voiceover": {
+    "enabled": true,
+    "voice": "warm male storyteller, English"
+  },
+  "music": "soft piano, bittersweet then hopeful",
+  "scenes": [
+    {
+      "number": 1,
+      "title": "Five years later",
+      "durationSec": 5,
+      "setting": "EXT",
+      "location": "BUS STOP",
+      "timeOfDay": "EVENING",
+      "weather": "rain",
+      "props": [
+        {
+          "item": "red umbrella",
+          "heldBy": "MEERA"
+        }
+      ],
+      "description": "ARJUN waits alone at the bus stop in the rain. MEERA holds her red umbrella over his head.",
+      "cameraAngle": "medium close",
+      "cameraMovement": "slow push-in",
+      "lighting": "warm street lamps in the rain",
+      "characters": [
+        "ARJUN",
+        "MEERA"
+      ],
+      "dialogue": [],
+      "voiceover": "Five years later. The same rain, the same bus stop, and the same red umbrella.",
+      "soundEffects": [
+        "rain"
+      ],
+      "music": "piano rises"
+    },
+    {
+      "number": 2,
+      "title": "Waiting for you",
+      "durationSec": 5,
+      "setting": "EXT",
+      "location": "BUS STOP",
+      "timeOfDay": "EVENING",
+      "weather": "rain",
+      "props": [
+        {
+          "item": "red umbrella",
+          "heldBy": "MEERA"
+        }
+      ],
+      "description": "MEERA smiles at ARJUN under the red umbrella. ARJUN smiles back with happy tears in his eyes.",
+      "cameraAngle": "close-up",
+      "cameraMovement": "static",
+      "lighting": "warm glow on their faces",
+      "characters": [
+        "ARJUN",
+        "MEERA"
+      ],
+      "dialogue": [
+        {
+          "character": "MEERA",
+          "line": "You still don't carry an umbrella?"
+        },
+        {
+          "character": "ARJUN",
+          "line": "I was waiting for you."
+        }
+      ],
+      "voiceover": "True love always finds its way back.",
+      "soundEffects": [
+        "rain"
+      ],
+      "music": "warm hopeful piano"
+    }
+  ],
+  "assumptions": [
+    "Plan written from the person's story text for a sample render."
+  ]
+}

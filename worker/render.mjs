@@ -7,6 +7,7 @@ import { ffmpeg, readPcm, envelope, SR, toSrt, toVtt, run } from './util.mjs';
 import { speak, synthPad, synthPulse, synthNoise, synthFoley, stem, mixMaster, cleanDialogue, writeWav } from './audio.mjs';
 import { buildTimeline, lineStart, cueTime } from './timeline.mjs';
 import { renderAnimatic } from './animatic.mjs';
+import { renderStorybook } from './storybook.mjs';
 import { measureFile } from './measure.mjs';
 
 const LANG3 = { en: 'eng', hi: 'hin', ta: 'tam', te: 'tel', bn: 'ben', mr: 'mar', gu: 'guj', kn: 'kan', ml: 'mal', pa: 'pan', ur: 'urd', es: 'spa', fr: 'fra', de: 'deu', ja: 'jpn', zh: 'zho', pt: 'por', it: 'ita' };
@@ -47,6 +48,7 @@ async function dialogueTrack({ ctx, pkg, tl, cast, language, texts, chain, dir, 
     const start = lineStart(tl, b);
     let done = null;
     let lastErr = '';
+    const fallbacks = [];
     for (const m of chain) {
       const engine = m.config.engine;
       const raw = join(dir, `l${b.beat}-${language}-raw.wav`);
@@ -65,14 +67,14 @@ async function dialogueTrack({ ctx, pkg, tl, cast, language, texts, chain, dir, 
         }
         done = { pcm, engine: r.engine, voice: r.voice, model: m };
         break;
-      } catch (e) { lastErr = e instanceof Error ? e.message : String(e); }
+      } catch (e) { lastErr = e instanceof Error ? e.message : String(e); fallbacks.push({ engine: m.config.engine, error: lastErr.slice(-400) }); }
     }
     const endMs = done ? start + Math.round((done.pcm.length / SR) * 1000) : start + Math.max(800, b.endMs - b.startMs - (b.pauseBeforeMs ?? 0));
     if (done) {
       clips.push({ startMs: start, pcm: done.pcm, gainDb: 0 });
       if (primary) lines.push({ character: b.speaker, startMs: start, env: envelope(done.pcm, fps) });
     }
-    report.push({ beat: b.beat, character: b.speaker, startMs: start, endMs, text, ttsEngine: done?.engine ?? 'none', voice: done?.voice ?? '', synthesized: Boolean(done), modelId: done?.model.id, error: done ? undefined : (lastErr || 'No approved text-to-speech engine is installed on this worker.') });
+    report.push({ beat: b.beat, character: b.speaker, startMs: start, endMs, text, ttsEngine: done?.engine ?? 'none', voice: done?.voice ?? '', synthesized: Boolean(done), modelId: done?.model.id, error: done ? undefined : (lastErr || 'No approved text-to-speech engine is installed on this worker.'), ...(done && fallbacks.length ? { fallbacks } : {}) });
     await ctx.progress(0.05 + 0.25 * (i / beats.length) * (primary ? 1 : 0.3), `Voicing line ${i}/${beats.length} (${language})`);
   }
   return { clips, lines, report };
@@ -175,9 +177,27 @@ export async function renderScene(job, data, ctx) {
   if (models?.music) used.set(models.music.id, models.music);
 
   // 3. Picture: the performance animated on the virtual set, cut by the editor's decisions.
-  await ctx.progress(0.45, 'Animating performance');
   const picture = join(dir, 'picture.mp4');
-  await renderAnimatic({ pkg, cast, tl, lines: primary?.lines ?? [], width: W, height: H, fps, outFile: picture, onProgress: (p) => ctx.progress(0.45 + p * 0.4, 'Animating performance') });
+  let rendererName = 'animatic-cpu';
+  let storybook = null;
+  if (settings.renderer === 'storybook') {
+    // 3D storybook: AI pictures (made by the server) with planned camera moves. If no picture can be
+    // made at all, the scene is still delivered as an animatic and the warning says so.
+    await ctx.progress(0.45, 'Painting the shots');
+    try {
+      storybook = await renderStorybook({ ctx, jobId: job.id, project, pkg, scene: data.scene, cast, tl, width: W, height: H, fps, outFile: picture, dir, onProgress: (p, msg) => ctx.progress(0.45 + p * 0.4, msg) });
+      rendererName = storybook.mock ? 'storybook-mock-pictures' : 'storybook-ai-pictures';
+      if (storybook.mock) warnings.push('Test run: the pictures are placeholder images from the local test service, not AI-generated.');
+      if (storybook.skipped > 0) warnings.push(`${storybook.skipped} shot(s) reuse a neighbouring picture${storybook.error ? ` (${storybook.error})` : ''}.`);
+    } catch (e) {
+      warnings.push(`AI pictures were unavailable, so this scene was drawn as an animatic instead: ${e instanceof Error ? e.message : e}`);
+      storybook = null;
+    }
+  }
+  if (!storybook) {
+    await ctx.progress(0.45, 'Animating performance');
+    await renderAnimatic({ pkg, cast, tl, lines: primary?.lines ?? [], width: W, height: H, fps, outFile: picture, onProgress: (p) => ctx.progress(0.45 + p * 0.4, 'Animating performance') });
+  }
 
   // 4. Subtitles for every dialogue language.
   const subs = [];
@@ -214,7 +234,8 @@ export async function renderScene(job, data, ctx) {
     ...meas,
     dialogueLines: (primary?.report ?? []).map(({ beat, character, startMs, endMs, ttsEngine, voice, synthesized }) => ({ beat, character, startMs, endMs, ttsEngine, voice, synthesized })),
     ...(transcript ? { transcript } : {}),
-    renderer: 'animatic-cpu',
+    renderer: rendererName,
+    ...(storybook ? { pictures: storybook.images.map(({ shot, model, seed, mock, cached }) => ({ shot, model, seed, mock, cached })) } : {}),
     modelsUsed: [...used.values()].filter(Boolean).map((m) => ({ id: m.id, name: m.name, licence: m.licence })),
   };
 
@@ -241,7 +262,7 @@ export async function renderScene(job, data, ctx) {
   const tref = await ctx.store(job.id, 'thumb.jpg', thumb, 'image/jpeg');
   outputs.push({ kind: 'thumbnail', ...tref, meta: {} });
   const vref = await ctx.store(job.id, `scene-${data.scene.number}.mp4`, out, 'video/mp4');
-  outputs.unshift({ kind: 'scene_animatic', ...vref, meta: { stems: stemRefs, subtitles: subRefs, audioLanguages: mixes.map((m) => m.lang), warnings, dialogue: primary?.report ?? [], width: W, height: H, fps } });
+  outputs.unshift({ kind: 'scene_animatic', ...vref, meta: { stems: stemRefs, subtitles: subRefs, audioLanguages: mixes.map((m) => m.lang), warnings, dialogue: primary?.report ?? [], width: W, height: H, fps, renderer: rendererName } });
   // Remove intermediates (keep the deliverables, stems and mixes).
   for (const f of await readdir(dir)) if (/^line-|\.f32$|-raw\.wav$|-fit\.wav$|^l\d+-/.test(f)) await rm(join(dir, f), { force: true });
   return { outputs, measurements, processingMs: Date.now() - started };

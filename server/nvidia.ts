@@ -220,6 +220,163 @@ export async function chatComplete(env: Env, messages: ChatMessage[], opts: AiOp
   mapError(lastFail!.status, lastFail!.detail, lastFail!.model);
 }
 
+/**
+ * Streams a chat completion: `onDelta` receives the answer text as the model produces it (reasoning
+ * text is never forwarded). Same key, models, retired-model fallback and error messages as
+ * chatComplete. Falls back to another model only before any text was produced.
+ */
+export async function chatStream(
+  env: Env,
+  messages: ChatMessage[],
+  opts: AiOptions & { signal?: AbortSignal },
+  onDelta: (text: string) => void | Promise<void>,
+): Promise<AiResult> {
+  const key = requireKey(env);
+  const requested = opts.model || defaultModel(env);
+  const started = Date.now();
+  let current = goneModels.has(requested) && workingModel ? workingModel : requested;
+  const tried = new Set<string>();
+  let last: { status: number; detail: string; model: string } | null = null;
+  for (let i = 0; i < 4; i++) {
+    tried.add(current);
+    let maxTokens = Math.round(clamp(opts.maxTokens ?? 1500, 16, 8192));
+    if (REASONING.test(current)) maxTokens = Math.max(maxTokens, 4096);
+    const payload = {
+      model: current, messages, stream: true, max_tokens: maxTokens,
+      temperature: clamp(opts.temperature ?? 0.6, 0, 1.5), top_p: clamp(opts.topP ?? 0.95, 0.05, 1),
+    };
+    const signals = [AbortSignal.timeout(TIMEOUT_MS)];
+    if (opts.signal) signals.push(opts.signal);
+    let res: Response | null = null;
+    for (let attempt = 0; attempt < 2 && !res; attempt++) {
+      try {
+        const r = await fetch(`${base(env)}/chat/completions`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'text/event-stream' },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.any(signals),
+        });
+        if ((r.status === 429 || r.status >= 500) && attempt === 0) {
+          const ra = Number(r.headers.get('retry-after'));
+          await r.body?.cancel();
+          await sleep(Math.min(Number.isFinite(ra) && ra > 0 ? ra * 1000 : 1500, 5000));
+          continue;
+        }
+        res = r;
+      } catch (e) {
+        if (opts.signal?.aborted) fail(499, 'Generation stopped.', 'stopped');
+        const name = (e as Error)?.name;
+        if (name === 'TimeoutError' || name === 'AbortError')
+          fail(504, `The AI model ${current} took too long to respond (over ${TIMEOUT_MS / 1000}s). Please retry.`, 'ai_timeout');
+        if (attempt === 0) continue;
+        fail(502, 'Could not reach the NVIDIA AI service (network error). Please retry shortly.', 'ai_network');
+      }
+    }
+    if (!res) fail(502, 'Could not reach the NVIDIA AI service. Please retry shortly.', 'ai_network');
+    if (!res.ok) {
+      const detail = safeDetail(await res.text().catch(() => ''));
+      last = { status: res.status, detail, model: current };
+      if (!isModelProblem(res.status, detail)) mapError(res.status, detail, current);
+      goneModels.set(current, `HTTP ${res.status}${detail ? `: ${detail.slice(0, 160)}` : ''}`);
+      if (workingModel === current) workingModel = null;
+      if (opts.noFallback) break;
+      const next = (await candidateModels(env, key, tried))[0];
+      if (!next) break;
+      current = next;
+      continue;
+    }
+    const filter = thinkFilter();
+    let content = '';
+    let finish = '';
+    let model = current;
+    const emit = async (raw: string) => {
+      const out = filter(raw);
+      if (out) { content += out; await onDelta(out); }
+    };
+    const type = res.headers.get('content-type') ?? '';
+    try {
+      if (!type.includes('text/event-stream')) {
+        // Some deployments ignore stream:true and answer in one JSON body.
+        const data = (await res.json().catch(() => null)) as { model?: string; choices?: { finish_reason?: string; message?: { content?: string | null } }[] } | null;
+        model = data?.model || current;
+        finish = data?.choices?.[0]?.finish_reason ?? '';
+        await emit(data?.choices?.[0]?.message?.content ?? '');
+      } else {
+        const reader = res.body!.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        read: for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl: number;
+          while ((nl = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (!line.startsWith('data:')) continue;
+            const d = line.slice(5).trim();
+            if (d === '[DONE]') break read;
+            const chunk = (() => { try { return JSON.parse(d) as { model?: string; choices?: { finish_reason?: string | null; delta?: { content?: string | null } }[] }; } catch { return null; } })();
+            if (!chunk) continue;
+            if (chunk.model) model = chunk.model;
+            const ch = chunk.choices?.[0];
+            if (ch?.finish_reason) finish = ch.finish_reason;
+            if (typeof ch?.delta?.content === 'string') await emit(ch.delta.content);
+          }
+        }
+      }
+    } catch (e) {
+      if (opts.signal?.aborted) fail(499, 'Generation stopped.', 'stopped');
+      const name = (e as Error)?.name;
+      if (name === 'TimeoutError') fail(504, `The AI model ${current} stopped responding mid-answer (over ${TIMEOUT_MS / 1000}s). Please retry.`, 'ai_timeout');
+      throw e;
+    }
+    if (!content.trim())
+      fail(502, `The AI model ${current} returned an empty answer${finish ? ` (finish reason: ${finish})` : ''}. Please retry.`, 'ai_empty');
+    goneModels.delete(current);
+    if (current !== requested || workingModel === null) workingModel = current;
+    const result: AiResult = { content, model, latencyMs: Date.now() - started };
+    if (current !== requested) {
+      result.requestedModel = requested;
+      result.notice = `Model "${requested}" is unavailable (${goneModels.get(requested) ?? 'retired'}), so this answer used "${current}". You can pick a model in Settings > AI.`;
+    }
+    return result;
+  }
+  mapError(last?.status ?? 502, last?.detail ?? '', last?.model);
+}
+
+/** Removes <think>...</think> reasoning from streamed text, even when tags are split across chunks. */
+function thinkFilter() {
+  let inThink = false;
+  let pending = '';
+  return (chunk: string) => {
+    let s = pending + chunk;
+    pending = '';
+    let out = '';
+    while (s) {
+      if (inThink) {
+        const e = s.indexOf('</think>');
+        if (e < 0) { pending = s.slice(-7); return out; }
+        inThink = false;
+        s = s.slice(e + 8);
+      } else {
+        const b = s.indexOf('<think>');
+        if (b < 0) {
+          // Hold back a possible partial "<think" at the end of the chunk.
+          const lt = s.lastIndexOf('<');
+          if (lt >= 0 && s.length - lt < 7 && '<think>'.startsWith(s.slice(lt))) { out += s.slice(0, lt); pending = s.slice(lt); }
+          else out += s;
+          return out;
+        }
+        out += s.slice(0, b);
+        inThink = true;
+        s = s.slice(b + 7);
+      }
+    }
+    return out;
+  };
+}
+
 /** Ask for JSON and validate it. One repair attempt if the model returns invalid JSON. */
 export async function chatJson<T = unknown>(env: Env, messages: ChatMessage[], opts: AiOptions = {}): Promise<{ data: T; result: AiResult }> {
   const sys: ChatMessage = {

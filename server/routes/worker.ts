@@ -8,11 +8,12 @@ import { Hono, type Context, type Next } from 'hono';
 import { z } from 'zod';
 import type { Env } from '../env';
 import { aiConfigured } from '../nvidia';
-import { D1_BLOB_LIMIT, getProjectFile, putFile, sniffMedia } from '../storage';
+import { D1_BLOB_LIMIT, getProjectFile, putFile, sniffMedia, storageUsedBytes } from '../storage';
 import { body, fail, newId, now, parse, safeJson, sha256 } from '../util';
 import { translateLines } from '../film/ai';
-import { capabilitiesOf, selectModel, tierOf, type Hardware, type ModelRecord } from '../film/policy';
-import { event, notifyProject, type ProjectRow, type SceneRow } from '../film/repo';
+import { DEFAULT_STORYBOOK_STYLE, generateImage, imagesConfigured } from '../images';
+import { capabilitiesOf, FAIR_USE, selectModel, tierOf, type Hardware, type ModelRecord } from '../film/policy';
+import { aiFairUse, event, notifyProject, type ProjectRow, type SceneRow } from '../film/repo';
 import { loadCast, loadLocations, qcScene, scenePackage } from '../film/service';
 import type { ParsedScene, RenderMeasurements } from '../film/types';
 
@@ -208,6 +209,13 @@ worker.put('/jobs/:id/assets/:name', async (c) => {
   if (buf.byteLength > limit) fail(413, 'File too large for the configured storage.', 'too_large');
   const mime = sniffMedia(buf, declared);
   if (!mime) fail(415, 'File content does not match an accepted media type (checked by content).', 'bad_type');
+  // Fair-use storage limit, counted against the project owner. Over the limit, the worker keeps the file (HTTP 413).
+  const owner = await c.env.DB.prepare('SELECT owner_id FROM projects WHERE id = ?').bind(j.project_id).first<{ owner_id: string }>();
+  if (owner) {
+    const used = await storageUsedBytes(c.env, owner.owner_id);
+    if (used + buf.byteLength > FAIR_USE.storageMbPerUser * 1e6)
+      fail(413, `The project owner's app storage is full (fair-use limit ${FAIR_USE.storageMbPerUser} MB). The file was kept on the render worker. Delete old projects to free space.`, 'storage_quota');
+  }
   const key = `p/${j.project_id}/jobs/${j.id}/${name}`;
   await putFile(c.env, key, j.created_by ?? 'worker', buf, mime);
   return c.json({ key, bytes: buf.byteLength, mime });
@@ -225,10 +233,41 @@ worker.get('/assets', async (c) => {
   return new Response(f.data, { headers: { 'content-type': f.mime } });
 });
 
+// One AI picture for the 3D storybook renderer. The project's visual style is added here, on the
+// server, so every shot of a film shares one look; the key stays on the server.
+worker.post('/jobs/:id/image', async (c) => {
+  const j = await ownedJob(c);
+  if (j.kind !== 'render_scene') fail(400, 'Pictures are only made for scene renders.', 'bad_request');
+  const input = parse(z.object({ prompt: z.string().min(3).max(1500), aspect: z.enum(['16:9', '9:16', '1:1', '4:3']).default('16:9'), seed: z.number().int().min(0).max(2 ** 32 - 1) }), await body(c.req));
+  if (!imagesConfigured(c.env)) fail(503, 'AI pictures need Cloudflare Workers AI (CF_AI_ACCOUNT_ID and CF_AI_TOKEN) or the NVIDIA API key on the server.', 'ai_not_configured');
+  // Pictures count against the AI limit of the person who queued the render.
+  if (j.created_by) {
+    const limited = await aiFairUse(c.env, j.created_by);
+    if (limited) fail(429, limited, 'rate_limited');
+  }
+  const project = await c.env.DB.prepare('SELECT settings FROM projects WHERE id = ?').bind(j.project_id).first<{ settings: string }>();
+  const style = (safeJson<{ visualStyle?: string }>(project?.settings ?? '{}', {}).visualStyle || '').trim() || DEFAULT_STORYBOOK_STYLE;
+  // FLUX.2 [klein] on NVIDIA takes at most 800 characters: keep the style short and cut the shot
+  // description from its end (lighting and weather go first; framing, people and action stay).
+  const tail = '. No text, no watermark.';
+  const head = `${style.slice(0, 260)}. `;
+  const room = 800 - head.length - tail.length;
+  const shot = input.prompt.length > room ? input.prompt.slice(0, room).replace(/[^.,;]*$/, '').replace(/[.,;\s]+$/, '') : input.prompt;
+  const simpler = `${head}${input.prompt.split('. ').slice(0, 2).join('. ').slice(0, room)}${tail}`;
+  const img = await generateImage(c.env, { prompt: `${head}${shot}${tail}`, simplerPrompt: simpler, aspect: input.aspect, seed: input.seed });
+  await event(c.env, 'ai_image', { model: img.model, mock: img.mock }, { projectId: j.project_id, sceneId: j.scene_id });
+  return c.json(img);
+});
+
 worker.post('/jobs/:id/translate', async (c) => {
   const j = await ownedJob(c);
   const input = parse(z.object({ target: z.string().min(2).max(10), lines: z.array(z.object({ id: z.string().max(40), text: z.string().max(2000) })).max(400) }), await body(c.req));
   if (!aiConfigured(c.env)) fail(503, 'Translation for dual-language audio needs the AI service (NVIDIA_API_KEY).', 'ai_not_configured');
+  // Translation runs for the person who queued the render, so it counts against their AI limit.
+  if (j.created_by) {
+    const limited = await aiFairUse(c.env, j.created_by);
+    if (limited) fail(429, limited, 'rate_limited');
+  }
   const out = await translateLines(c.env, input.lines, input.target);
   await event(c.env, 'translation', { lines: input.lines.length, target: input.target }, { projectId: j.project_id, sceneId: j.scene_id });
   return c.json({ lines: out });

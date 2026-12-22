@@ -81,3 +81,49 @@ export function errorMessage(e: unknown): string {
   if (e instanceof Error) return e.message;
   return 'Something went wrong.';
 }
+
+/**
+ * POSTs JSON and reads a Server-Sent Events reply, calling `onEvent` for each event as it arrives.
+ * A JSON (non-stream) reply is an error and is thrown as ApiError. Abort with `signal`.
+ */
+export async function apiStream(path: string, json: unknown, onEvent: (event: string, data: any) => void, signal?: AbortSignal): Promise<void> {
+  const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'text/event-stream' };
+  if (csrfToken) headers['x-csrf-token'] = csrfToken;
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, { method: 'POST', headers, body: JSON.stringify(json), credentials: 'same-origin', signal });
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') throw e;
+    throw new ApiError('Network error. Check your internet connection and try again.', 0, 'network');
+  }
+  const ct = res.headers.get('content-type') ?? '';
+  if (!ct.includes('text/event-stream')) {
+    const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
+    if (res.status === 401) onUnauthorized?.();
+    throw new ApiError(data?.error ?? `Request failed (HTTP ${res.status}).`, res.status, data?.code ?? 'http_error', data);
+  }
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+    let i: number;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      let ev = 'message';
+      const data: string[] = [];
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event:')) ev = line.slice(6).trim();
+        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+      }
+      if (!data.length) continue;
+      let parsed: unknown = null;
+      try { parsed = JSON.parse(data.join('\n')); } catch { parsed = data.join('\n'); }
+      if (ev === 'done' && parsed && typeof (parsed as { notice?: unknown }).notice === 'string') showNotice((parsed as { notice: string }).notice);
+      onEvent(ev, parsed);
+    }
+  }
+}

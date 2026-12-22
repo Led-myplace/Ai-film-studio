@@ -21,6 +21,9 @@ export interface ProjectInfo {
   jobs: { status: string; n: number }[];
   pendingStoryboards: number;
   aiConfigured: boolean;
+  /** A connected worker reports a real AI video runner. */
+  videoAvailable?: boolean;
+  storybookAvailable?: boolean;
 }
 
 interface EpisodeData {

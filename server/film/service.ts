@@ -9,7 +9,7 @@ import { trackContinuity, type ContinuityIssue } from './continuity';
 import { planProduction, type CastMember } from './director';
 import { parseFountain } from './fountain';
 import { runQc } from './qc';
-import { event, getPlans, notifyProject, snapshot, writePlan, type ProjectRow, type SceneRow } from './repo';
+import { assertUnlocked, event, getPlans, notifyProject, snapshot, touchProject, writePlan, type ProjectRow, type SceneRow } from './repo';
 import { validateStory } from './story';
 import type { CharacterIdentity, Costume, LocationDesign, ParsedScene, ParsedScreenplay, QcReport, RenderMeasurements, ScenePackage, StoryReport } from './types';
 
@@ -57,6 +57,24 @@ export async function projectScreenplays(env: Env, projectId: string): Promise<{
  * Re-parses the screenplay into scene rows. Locked scenes keep their stored data; if the script
  * changed underneath a locked scene the change is reported instead of applied.
  */
+/**
+ * Saves a new screenplay version (snapshots before and after), re-parses it and syncs scenes.
+ * Used by the screenplay editor and by the chat workspace when a film plan becomes a screenplay.
+ */
+export async function saveScreenplayVersion(env: Env, input: { project: ProjectRow; ep: EpisodeRow; sp: ScreenplayRow; body: string; userId: string; username: string; note: string }) {
+  const { project, ep, sp, body, userId } = input;
+  assertUnlocked(sp, 'The screenplay');
+  if (body === sp.body) return { unchanged: true as const, version: sp.version, scenes: parseFountain(body).scenes.length, characters: [] as string[], conflicts: [] as string[] };
+  await snapshot(env, project.id, 'screenplay', sp.id, sp.version, { body: sp.body, status: sp.status }, userId, 'before edit');
+  await env.DB.prepare("UPDATE screenplays SET body = ?, status = 'draft', validation = NULL, validated_at = NULL, version = version + 1, updated_by = ?, updated_at = ? WHERE id = ?").bind(body, userId, now(), sp.id).run();
+  await snapshot(env, project.id, 'screenplay', sp.id, sp.version + 1, { body, status: 'draft' }, userId, input.note);
+  const parsed = parseFountain(body);
+  const { conflicts } = await syncScenes(env, project, ep, parsed, userId);
+  await touchProject(env, project.id);
+  await notifyProject(env, project.id, 'shared_update', `Screenplay updated: ${project.title}`, `${input.username} edited the screenplay (${parsed.scenes.length} scenes).`, `/projects/${project.id}/episodes/${ep.id}`, userId);
+  return { unchanged: false as const, version: sp.version + 1, scenes: parsed.scenes.length, characters: parsed.characters, conflicts };
+}
+
 export async function syncScenes(env: Env, project: ProjectRow, ep: EpisodeRow, parsed: ParsedScreenplay, userId: string) {
   const { results: existing } = await env.DB.prepare('SELECT * FROM scenes WHERE episode_id = ?').bind(ep.id).all<SceneRow>();
   const byNum = new Map(existing.map((s) => [s.number, s]));
