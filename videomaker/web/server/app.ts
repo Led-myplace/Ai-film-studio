@@ -125,7 +125,8 @@ app.post('/auth/setup', async (c) => {
   sameSite(c);
   await limit(c, `setup:${ip(c)}`, 10, 3600);
   const b = await body(c);
-  if (!c.env.SETUP_CODE || !same(await sha256(str(b.code, 200)), await sha256(c.env.SETUP_CODE))) fail(403, 'That setup code is not right.');
+  if (!c.env.SETUP_CODE) fail(503, 'This website has no setup code yet. Add a secret named SETUP_CODE in Cloudflare: open the website under Workers & Pages, then Settings, Variables and Secrets.');
+  if (!same(await sha256(str(b.code, 200)), await sha256(c.env.SETUP_CODE))) fail(403, 'That setup code is not right.');
   const { email, password, name } = credentials(b), id = uid(), t = now(), hash = await hashPassword(password), s = await settings(c.env.DB);
   const r = await c.env.DB.prepare("INSERT OR IGNORE INTO users (id, email, name, password, role, credits, created_at, last_seen_at) SELECT ?, ?, ?, ?, 'admin', ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')")
     .bind(id, email, name, hash, Math.max(500, s.starterCredits), t, t).run();
@@ -240,8 +241,8 @@ app.get('/jobs/:id/poster', signedIn, async (c) => {
 
 const agentOnly = async (c: Ctx, next: () => Promise<void>) => {
   const given = (c.req.header('authorization') ?? '').replace(/^Bearer /, '');
-  if (!c.env.AGENT_TOKEN || c.env.AGENT_TOKEN.length < 32) fail(503, 'AGENT_TOKEN is not set on the website.');
-  if (!same(await sha256(given), await sha256(c.env.AGENT_TOKEN))) { await limit(c, `agent:${ip(c)}`, 20, 600); fail(401, 'Wrong agent token.'); }
+  const known = await c.env.DB.prepare("SELECT value FROM settings WHERE key = 'agentTokenHash'").first<string>('value');
+  if (!known || !same(await sha256(given), known)) { await limit(c, `agent:${ip(c)}`, 20, 600); fail(401, 'Wrong agent token.'); }
   await next();
 };
 app.use('/agent/*', agentOnly);
@@ -339,6 +340,12 @@ app.get('/admin/overview', async (c) => {
     settings(db), serverStatus(db),
   ]);
   return c.json({ jobs: Object.fromEntries(jobs.results.map((r) => [r.status, r.n])), users, storage: { ...store, kind: c.env.FILES ? 'R2' : 'Workers KV' }, creditsSpent: spent?.n ?? 0, settings: set, server });
+});
+/** The code that connects the PC. Only its hash is kept, so it is shown once, and a new one replaces the old one. */
+app.post('/admin/pc-code', async (c) => {
+  const t = token(40);
+  await c.env.DB.prepare("INSERT INTO settings (key, value) VALUES ('agentTokenHash', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1").bind(await sha256(t)).run();
+  return c.json({ code: `${new URL(c.req.url).origin}/#${t}` });
 });
 app.put('/admin/settings', async (c) => {
   const b = await body(c), writes: D1PreparedStatement[] = [];

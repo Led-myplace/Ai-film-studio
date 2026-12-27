@@ -6,18 +6,30 @@ A website where people type an idea and get a finished video, made by **your own
 - **Your PC** makes the videos. It calls the website and asks for work. Nothing on your PC is open to the internet, so no tunnel and no router settings are needed.
 
 ```
-visitor ──> website (Cloudflare Pages + Functions, D1 database, KV or R2 storage)
+visitor ──> website (Cloudflare Workers, D1 database, KV or R2 storage)
                  ▲  asks for work, reports progress, sends the MP4
                  │
           your PC: Qwen3 writes ▸ Kokoro speaks ▸ Z-Image or DreamShaper paints ▸ FFmpeg assembles
 ```
 
-## Install (Windows)
+## Put the website online (no PC needed)
 
-1. Download this repository (green **Code** button, **Download ZIP**) and unzip it to a folder that you will keep.
-2. Open the `videomaker` folder and double-click **install.bat**. If Windows warns about an unknown publisher, choose **More info**, **Run anyway**.
-3. Answer the questions. Your browser opens Cloudflare once: sign in (a free account is enough) and press **Allow**.
-4. The installer opens a private link where you make your owner account. Done.
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Led-myplace/Ai-film-studio/tree/main/videomaker/web)
+
+1. Press the button and sign in to Cloudflare (a free account is enough). Cloudflare copies the website into a new repository of yours and creates the database and the storage.
+2. For **SETUP_CODE**, make up a secret phrase of at least 12 characters. Leave **Protect with Cloudflare Access** off if other people should be able to open the website. Then deploy.
+3. Open `/setup` on the new address, type the same phrase and make your owner account. The first person with the phrase becomes the owner, so keep it private.
+
+Until a PC is connected, visitors can look around, sign up and order videos. The website says that the AI computer is offline, and the videos wait in the queue.
+
+From a command line, `cd web && npm ci && npm run build && npx wrangler deploy && npx wrangler secret put SETUP_CODE` does the same.
+
+## Connect your PC (Windows)
+
+1. On the website, open **Admin** and press **Make a connection code**.
+2. Download this repository (green **Code** button, **Download ZIP**) and unzip it to a folder that you will keep.
+3. Open the `videomaker` folder and double-click **install.bat**. If Windows warns about an unknown publisher, choose **More info**, **Run anyway**.
+4. Answer the questions and paste the connection code when it asks for it. Done.
 
 After that, **start.bat** starts it, or let it start with Windows. The page http://127.0.0.1:7870 on the PC shows what it is doing. To update, download the new version and run `install.bat` again: models, settings and accounts are kept.
 
@@ -66,7 +78,7 @@ Being allowed to use a model does not give you rights to other people's characte
 
 ## Security
 
-- The PC signs in to the website with a random 320-bit token kept in Cloudflare's secrets and in `Promptreel\config.json`. Keep that file private.
+- The PC signs in to the website with a random 320-bit token, which is the last part of the connection code. The website keeps only its hash; the PC keeps it in `Promptreel\config.json`. Keep that file private. A new code replaces the old one.
 - ComfyUI, Ollama and the control page listen on 127.0.0.1 only.
 - Passwords are stored as PBKDF2 hashes, sessions as hashes, and every change needs a CSRF token. Sign-in, sign-up and guest visits are rate limited. A video can be opened only by the person who ordered it and by the owner.
 - Prompts for sexual or abusive content are refused by a word filter. It is simple and will not catch everything, so look at the admin page now and then.

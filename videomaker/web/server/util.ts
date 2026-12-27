@@ -2,7 +2,7 @@ import type { Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { SETTINGS, type Settings } from './shared.ts';
 
-export interface Env { DB: D1Database; FILES_KV?: KVNamespace; FILES?: R2Bucket; AGENT_TOKEN?: string; SETUP_CODE?: string }
+export interface Env { DB: D1Database; FILES_KV?: KVNamespace; FILES?: R2Bucket; SETUP_CODE?: string }
 export interface User { id: string; email: string | null; name: string; role: 'user' | 'admin'; guest: number; credits: number; blocked: number; csrf: string; session: string }
 export type App = { Bindings: Env; Variables: { user: User } };
 export type Ctx = Context<App>;

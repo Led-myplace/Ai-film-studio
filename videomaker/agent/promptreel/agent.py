@@ -39,7 +39,7 @@ class Site:
     def __init__(self) -> None:
         c = config.load()
         if not c.get('site') or not c.get('token'):
-            raise SystemExit('This computer is not connected to a website yet. Please run the installer.')
+            raise SystemExit('This computer is not connected to a website yet. Please run the installer and paste the connection code from the Admin page.')
         self.worker, self.name = c.get('worker', 'pc'), c.get('name', 'My computer')
         self.http = httpx.Client(base_url=c['site'].rstrip('/') + '/api/agent', timeout=60, headers={'authorization': f"Bearer {c['token']}", 'x-worker': self.worker})
 
@@ -153,7 +153,7 @@ def run() -> None:
             wait = 4 if time.monotonic() - idle < 300 else 10
         except httpx.HTTPStatusError as e:
             state['online'] = False
-            state['note'] = 'The website refused this computer: the token is wrong. Please run the installer again.' if e.response.status_code == 401 else f'The website answered with error {e.response.status_code}'
+            state['note'] = 'The website refused this computer: its connection code was replaced. Please run the installer again with a new code.' if e.response.status_code == 401 else f'The website answered with error {e.response.status_code}'
             say(state['note'])
             wait = 60 if e.response.status_code in (401, 429) else 15
         except httpx.HTTPError as e:

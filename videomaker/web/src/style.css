@@ -60,4 +60,6 @@ main > .tabs button[aria-selected=true] { background: var(--ink); color: #fff; b
 .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; margin-top: 20px; } .check { display: flex; align-items: center; gap: 10px; min-height: 48px; } .check input { width: 22px; height: 22px; accent-color: var(--ink); } .settings .btn { grid-column: 1/-1; justify-self: start; }
 .inline { display: flex; gap: 8px; } .inline input { width: 90px; border: 1.5px solid #a7a195; border-radius: 10px; padding: 0 8px; }
 @media (max-width: 820px) { .create, .watch, .watch:has(.wide) { grid-template-columns: minmax(0, 1fr); } .create aside { position: static; max-width: 270px; margin: auto; } .screen:not(.wide) { max-width: 340px; margin: auto; } .scroll td { min-width: 110px; } .styles { gap: 8px; } .styles span { font-size: 14px; } }
+details.connect { border: 1.5px solid var(--line); border-radius: 16px; padding: 14px 18px; margin-bottom: 12px; } .connect summary { font-weight: 800; cursor: pointer; } .connect li { margin-bottom: 8px; }
+.code { display: flex; gap: 8px; flex-wrap: wrap; } .code input { flex: 1 1 260px; min-width: 0; min-height: 44px; padding: 0 12px; border: 1.5px solid #a7a195; border-radius: 10px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

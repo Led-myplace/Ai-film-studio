@@ -16,6 +16,28 @@ const LABELS: [keyof Settings, string][] = [
   ['signupsOpen', 'New people can sign up'], ['guestsOpen', 'Guests can try it'], ['allow1080p', 'Offer 1080p'],
 ];
 
+const ZIP = 'https://github.com/Led-myplace/Ai-film-studio/archive/refs/heads/main.zip';
+function ConnectPc({ again }: { again: boolean }) {
+  const [code, setCode] = useState(''), [error, setError] = useState(''), [copied, setCopied] = useState(false);
+  const make = async () => {
+    if (again && !confirm('Make a new code? The computer that is connected now stops working until you give it the new code.')) return;
+    try { setCode((await api<{ code: string }>('POST', '/admin/pc-code')).code); setError(''); setCopied(false); } catch (e) { setError((e as Error).message); }
+  };
+  return (
+    <details className="connect" open={!again || !!code}>
+      <summary>{again ? 'Connect another computer' : 'Connect your computer, so that it makes the videos'}</summary>
+      <ol>
+        <li>On the Windows PC with the graphics card, <a href={ZIP}>download the program</a> and unzip it to a folder that you will keep.</li>
+        <li>Open the folder <b>videomaker</b> and double-click <b>install.bat</b>.</li>
+        <li>When it asks for the connection code, paste this one. Keep it private: whoever has it can act as your computer.</li>
+      </ol>
+      {code ? <p className="code"><input readOnly value={code} aria-label="Connection code" onFocus={(e) => e.target.select()} /><button className="btn small" onClick={() => void navigator.clipboard.writeText(code).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy'}</button></p>
+        : <button className="btn" onClick={() => void make()}>Make a connection code</button>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </details>
+  );
+}
+
 export function Admin({ reload }: { me: Me; reload: () => Promise<void> }) {
   const [tab, setTab] = useState<'videos' | 'people' | 'settings' | 'log'>('videos'), [q, setQ] = useState(''), [msg, setMsg] = useState('');
   const o = usePoll<Overview>('/admin/overview', 10000), jobs = usePoll<{ jobs: Job[] }>(tab === 'videos' ? '/admin/jobs' : null, 10000);
@@ -33,9 +55,10 @@ export function Admin({ reload }: { me: Me; reload: () => Promise<void> }) {
     <main>
       <div className="head"><h1>Admin</h1><button className={d.settings.paused ? 'btn' : 'btn plain'} onClick={() => void act(() => api('PUT', '/admin/settings', { paused: !d.settings.paused }), d.settings.paused ? 'New videos are open again' : 'New videos are paused')}>{d.settings.paused ? 'Open for new videos' : 'Pause new videos'}</button></div>
       {msg && <p role="status">{msg}</p>}
-      {!d.server.workers.length && <p className="server off"><b>No AI computer has connected yet.</b> Run the installer on your PC.</p>}
+      {!d.server.workers.length && <p className="server off"><b>No AI computer has connected yet.</b> Until one does, videos that people order wait in the queue.</p>}
       {d.server.workers.map((w) => <div key={w.id} className={`server ${w.online ? '' : 'off'}`}><b>{w.name}: {w.online ? w.info.missing?.length ? `online, but missing ${w.info.missing.join(', ')}` : w.info.busy ? 'online, making a video' : 'online and ready' : `offline, last seen ${ago(w.lastSeen)}`}</b>
         <span>{w.info.gpu ? `${w.info.gpu.name}, ${w.info.gpu.usedGb} of ${w.info.gpu.vramGb} GB used${w.info.gpu.load === null ? '' : `, ${w.info.gpu.load}% busy`}` : 'No graphics card'}</span><span>{w.info.ramFreeGb} of {w.info.ramGb} GB memory free</span><span>{w.info.diskFreeGb} GB disk free</span><span>{w.info.pictures === 'quality' ? 'High-quality pictures' : 'Basic pictures'}</span><span>{w.info.motion ? 'Characters move' : 'Camera movement only'}</span></div>)}
+      <ConnectPc again={d.server.workers.length > 0} />
       <dl className="stats">{([['Finished', d.jobs.done ?? 0], ['Waiting', waiting], ['Failed', d.jobs.failed ?? 0], ['Accounts', d.users.registered ?? 0], ['Guests', d.users.guests ?? 0], ['Active this week', d.users.active ?? 0], ['Credits used', d.creditsSpent], [`Stored in ${d.storage.kind}`, `${mb(d.storage.bytes)} of ${d.settings.storageMb}`]] as const).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       <div className="tabs" role="tablist">{(['videos', 'people', 'settings', 'log'] as const).map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{{ videos: 'Videos', people: 'People', settings: 'Settings', log: 'Log' }[t]}</button>)}</div>
       {tab === 'videos' && <div className="scroll"><table><tbody>{jobs.data?.jobs.map((j) => <tr key={j.id}><td><Link to={`/video/${j.id}`}>{j.title}</Link><small>{j.error ?? j.message}</small></td><td>{j.who}</td><td>{STATUS[j.status]}{j.status === 'running' && ` ${j.progress}%`}</td><td>{ago(j.createdAt)}</td></tr>)}</tbody></table></div>}

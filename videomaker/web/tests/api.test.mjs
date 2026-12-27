@@ -6,15 +6,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 
-const PORT = 8790 + Math.floor(Math.random() * 100), BASE = `http://localhost:${PORT}/api`, TOKEN = 'test-agent-token-test-agent-token-123', CODE = 'test-setup-code';
+const PORT = 8790 + Math.floor(Math.random() * 100), BASE = `http://localhost:${PORT}/api`, CODE = 'test-setup-code';
 const state = mkdtempSync(join(tmpdir(), 'pr-')), W = 'node_modules/wrangler/bin/wrangler.js';
-let proc;
+let proc, TOKEN, first;
 before(async () => {
   mkdirSync('dist', { recursive: true });
-  execFileSync('node', [W, 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', state], { stdio: 'pipe', env: { ...process.env, CI: '1' } });
-  proc = spawn('node', [W, 'pages', 'dev', 'dist', '--port', String(PORT), '--persist-to', state, '--binding', `AGENT_TOKEN=${TOKEN}`, `SETUP_CODE=${CODE}`], { stdio: 'pipe', detached: process.platform !== 'win32' });
+  proc = spawn('node', [W, 'dev', '--port', String(PORT), '--persist-to', state, '--var', `SETUP_CODE:${CODE}`], { stdio: 'pipe', detached: process.platform !== 'win32' });
   let out = ''; proc.stdout.on('data', (d) => (out += d)); proc.stderr.on('data', (d) => (out += d));
-  for (let i = 0; i < 90; i++) { try { if ((await fetch(`${BASE}/me`)).ok) return; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 500)); }
+  for (let i = 0; i < 90; i++) { try { if ((await fetch(`http://localhost:${PORT}/`)).status) { first = Promise.all(Array.from({ length: 8 }, () => fetch(`${BASE}/me`))); await first; return; } } catch { /* starting */ } await new Promise((r) => setTimeout(r, 500)); }
   throw new Error(`The local site did not start\n${out}`);
 }, { timeout: 60000 });
 after(() => {
@@ -50,12 +49,27 @@ async function finish(id, bytes) {
 
 const owner = new Person(), ann = new Person(), bob = new Person();
 
+test('a brand-new website makes its own tables, also when several visitors come first', async () => {
+  for (const r of await first) assert.equal(r.status, 200);
+});
+
 test('owner account needs the setup code and can be made once', async () => {
   assert.equal((await owner.me()).site.needsSetup, true);
   assert.equal((await owner.call('POST', '/auth/setup', { code: 'nope', email: 'o@x.co', password: 'long-enough-1' })).status, 403);
   assert.equal((await owner.call('POST', '/auth/setup', { code: CODE, email: 'o@x.co', password: 'long-enough-1' })).status, 200);
   assert.equal((await owner.me()).user.role, 'admin');
   assert.equal((await bob.call('POST', '/auth/setup', { code: CODE, email: 'b@x.co', password: 'long-enough-1' })).status, 409);
+});
+
+test('the owner connects a PC with a code; a new code replaces the old one', async () => {
+  const make = async () => { const r = await owner.call('POST', '/admin/pc-code'); return new URL(r.data.code); };
+  assert.equal((await agent('POST', '/poll', {}, { token: '' })).status, 401);
+  const old = (await make()).hash.slice(1), now = await make();
+  assert.equal(`${now.origin}/api`, BASE);
+  TOKEN = now.hash.slice(1); assert.ok(TOKEN.length >= 40);
+  assert.equal((await agent('POST', '/poll', {}, { token: old })).status, 401);
+  assert.equal((await agent('POST', '/jobs/none/progress', {})).status, 410, 'let in, but it holds no such job');
+  assert.ok(!JSON.stringify((await owner.call('GET', '/admin/overview')).data).includes('agentToken'));
 });
 
 test('new people get 50 credits; bad input, wrong passwords and other sites are refused', async () => {

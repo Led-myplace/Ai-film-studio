@@ -37,7 +37,7 @@ function App() {
           {(!u || u.guest) && me.site.signupsOpen && <Link to="/join" className="btn small">Sign up free</Link>}
         </nav>
       </header>
-      {me.site.needsSetup && path !== '/setup' && <p className="notice">This site has no owner yet. The installer on the AI computer shows the link that makes the owner account.</p>}
+      {me.site.needsSetup && path !== '/setup' && <p className="notice">This site has no owner yet. If it is yours, <Link to="/setup">make the owner account</Link>.</p>}
       {me.site.paused ? <p className="notice">{me.site.pauseNote || 'New videos are paused at the moment.'}</p>
         : !me.server.online ? <p className="notice" role="status">AI generation server is currently offline. Please try again later. You can also press Generate now: your video waits in the queue and starts when the computer is back.</p>
           : !me.server.ready ? <p className="notice" role="status">The AI computer is online but still being set up. New videos will wait in the queue.</p> : null}

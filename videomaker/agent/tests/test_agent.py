@@ -9,7 +9,7 @@ import httpx
 import numpy as np
 import pytest
 
-from promptreel import agent, cloud, config, hardware, models, motion, pictures, pipeline, render, services, sound, voice, writer
+from promptreel import agent, config, hardware, models, motion, pictures, pipeline, render, services, setup, sound, voice, writer
 
 
 @pytest.fixture(autouse=True)
@@ -259,36 +259,17 @@ def test_the_panel_refuses_other_names_and_other_sites():
     assert TestClient(panel.app, base_url='http://127.0.0.1:7870').post('/pause').status_code == 403
 
 
-def test_the_website_is_set_up_once_and_updated_after(home, monkeypatch):
-    """Stands in for Cloudflare's own tool, with its real output shapes."""
-    web = home / 'web'
-    web.mkdir()
-    original = (cloud.WEB / 'wrangler.toml').read_text()
-    (web / 'wrangler.toml').write_text(original)
-    have, ran, toml = {'db': [], 'kv': [], 'pages': []}, [], []
-    ids = ('11111111-2222-3333-4444-555555555555', 'abcdefabcdefabcdefabcdefabcdefab')
-
-    def fake(self, *a, **kw):
-        ran.append(a)
-        if a[:2] == ('d1', 'create'):
-            have['db'].append({'uuid': ids[0], 'name': a[2]})
-        elif a[:3] == ('kv', 'namespace', 'create'):
-            have['kv'].append({'id': ids[1], 'title': a[3], 'supports_url_encoding': True})
-        elif a[:3] == ('pages', 'project', 'create'):
-            have['pages'].append({'Project Name': a[3], 'Project Domains': f'{a[3]}-9zz.pages.dev', 'Git Provider': 'No'})
-        elif a[:2] == ('pages', 'deploy'):
-            toml.append((web / 'wrangler.toml').read_text())
-        key = {'d1': 'db', 'kv': 'kv', 'pages': 'pages'}.get(a[0])
-        return 'A notice first\n' + json.dumps(have[key], indent=2) if 'list' in a else 'You are logged in'
-    monkeypatch.setattr(cloud, 'WEB', web)
-    monkeypatch.setattr(cloud, 'node', lambda: home)
-    monkeypatch.setattr(cloud.Tools, 'run', lambda self, cmd, **kw: '')
-    monkeypatch.setattr(cloud.Tools, 'wrangler', fake)
-    monkeypatch.setattr(cloud.httpx, 'get', lambda *a, **k: httpx.Response(200))
-    cloud.deploy(lambda _: None)
-    c = config.load()
-    assert c['site'] == f"https://{c['project']}-9zz.pages.dev" and len(c['token']) >= 32
-    assert ids[0] in toml[0] and ids[1] in toml[0] and '0000000' not in toml[0] and (web / 'wrangler.toml').read_text() == original
-    ran.clear()
-    cloud.deploy(lambda _: None)
-    assert not any('create' in a for a in ran) and config.load()['token'] == c['token'] and any('deploy' in a for a in ran)
+def test_the_installer_connects_with_the_code_from_the_website(home, monkeypatch):
+    good, said = 'A' * 27 + '-_' + 'b' * 25, []
+    answers = iter(['hello', f'https://site.example.workers.dev/#{"x" * 54}', f' https://site.example.workers.dev/#{good[:30]}\n{good[30:]} '])
+    monkeypatch.setattr('builtins.input', lambda _='': next(answers))
+    monkeypatch.setattr(setup, 'line', lambda t='': said.append(t))
+    monkeypatch.setattr(setup.httpx, 'post', lambda url, headers, **_: httpx.Response(410 if headers['authorization'] == f'Bearer {good}' and url.startswith('https://site.example.workers.dev/api/agent/') else 401))
+    assert setup.connect()
+    assert (config.load()['site'], config.load()['token']) == ('https://site.example.workers.dev', good)
+    assert 'whole connection code' in said[1] and 'did not accept' in said[2] and good not in ''.join(said)
+    monkeypatch.setattr('builtins.input', lambda _='': '')
+    assert setup.connect() and config.load()['token'] == good  # Enter keeps the connection
+    config.save(site='', token='')
+    assert not setup.connect()  # and it can be left for later
+    assert setup.read_code('http://evil.example/#' + good) is None

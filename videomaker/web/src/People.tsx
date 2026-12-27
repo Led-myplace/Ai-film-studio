@@ -30,12 +30,12 @@ export function Join({ start, me }: Props & { start: 'login' | 'join' }) {
 }
 
 export function Setup({ me }: Props) {
-  const [code] = useState(() => location.hash.slice(1)), f = useForm('/auth/setup', code ? { code } : {}, '/admin');
+  const f = useForm('/auth/setup', {}, '/admin');
   if (!me.site.needsSetup) return <main className="narrow"><h1>This site already has an owner</h1><Link to="/login">Sign in</Link></main>;
   return (
     <main className="narrow">
       <h1>Make the owner account</h1><p>This account runs the site: it sets the limits, sees all the videos and manages people.</p>
-      <form onSubmit={f.submit}>{!code && <label className="field" htmlFor="code">Setup code from the installer<input id="code" name="code" required /></label>}<Fields fresh />{f.error && <p className="error" role="alert">{f.error}</p>}<button className="btn" disabled={f.busy}>Create owner account</button></form>
+      <form onSubmit={f.submit}><label className="field" htmlFor="code">Your setup code (the secret phrase you made up in Cloudflare)<input id="code" name="code" type="password" autoComplete="off" required /></label><Fields fresh />{f.error && <p className="error" role="alert">{f.error}</p>}<button className="btn" disabled={f.busy}>Create owner account</button></form>
     </main>
   );
 }

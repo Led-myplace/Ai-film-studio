@@ -1,15 +1,17 @@
 """The installer. Safe to run again: it keeps what is already done and carries on from where it stopped."""
 import platform
+import re
 import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
-import webbrowser
 import zipfile
 from pathlib import Path
 
-from . import cloud, config, hardware, models, services
+import httpx
+
+from . import config, hardware, models, services
 
 GH = 'https://github.com'
 COMFY = f'{GH}/Comfy-Org/ComfyUI/releases/latest/download'
@@ -28,8 +30,9 @@ def progress(name: str, u: float) -> None:
         line(f'  {name}: done')
 
 
-def yes(question: str) -> bool:
-    return input(f'{question} [Y/n] ').strip().lower() in ('', 'y', 'yes')
+def yes(question: str, default: bool = True) -> bool:
+    answer = input(f"{question} [{'Y/n' if default else 'y/N'}] ").strip().lower()
+    return answer in ('y', 'yes') or (default and not answer)
 
 
 def app_files(hw: dict) -> list[tuple[str, str, int]]:
@@ -134,25 +137,52 @@ def main(local: bool = False) -> None:
             raise SystemExit('Installed, but some checks failed. The messages above say which.')
         return
 
-    line('\nStep 3 of 4: your website on Cloudflare')
+    line('\nStep 3 of 4: connecting to your website')
     config.save(worker=config.load().get('worker') or 'pc-' + secrets.token_hex(3), name=config.load().get('name') or platform.node()[:40] or 'My computer')
-    if config.load().get('site') and not yes('  The website is already set up. Update it to the newest version?'):
-        pass
-    else:
-        cloud.deploy(line)
+    connected = connect()
 
     line('\nStep 4 of 4: checking that everything works')
-    ok = check()
+    ok = check(website=connected)
     if config.WINDOWS:
         startup(yes('\n  Start Promptreel by itself when you sign in to Windows?'))
     c = config.load()
     line('\n' + ('All done.' if ok else 'Installed, but some checks failed. The messages above say which.'))
-    line(f"  Your website:      {c.get('site')}")
+    if not connected:
+        raise SystemExit('  This computer is not connected to a website yet. Get a connection code on the Admin page and run the installer again.')
+    line(f"  Your website:      {c['site']}")
     line('  This computer:     http://127.0.0.1:7870')
-    if c.get('setupCode'):
-        line(f"  Make your owner account here (only you should open this link):\n    {c['site']}/setup#{c['setupCode']}")
-        if config.WINDOWS:
-            webbrowser.open(f"{c['site']}/setup#{c['setupCode']}")
+
+
+def read_code(text: str) -> tuple[str, str] | None:
+    """The website's address and the private token in a connection code, however it was pasted."""
+    m = re.search(r'(https://[\w.-]+|http://(?:localhost|127\.0\.0\.1):\d+)/?#([\w-]{40,100})(?![\w-])', re.sub(r'\s', '', text))
+    return (m[1], m[2]) if m else None
+
+
+def connect() -> bool:
+    """Joins this computer to the website with the code from its Admin page."""
+    c = config.load()
+    if c.get('site') and c.get('token') and not yes(f"  This computer belongs to {c['site']}. Connect it with a new code?", False):
+        return True
+    line('  Sign in to your website as the owner, open Admin and press "Make a connection code".')
+    while True:
+        text = input('  Paste the code here and press Enter (or only press Enter to do this later): ')
+        if not text.strip():
+            return bool(c.get('site') and c.get('token'))
+        code = read_code(text)
+        if not code:
+            line('  That is not a whole connection code. It starts with https:// and has a # in it.')
+            continue
+        try:
+            r = httpx.post(f'{code[0]}/api/agent/jobs/none/progress', json={}, headers={'authorization': f'Bearer {code[1]}'}, timeout=30)
+        except httpx.HTTPError as e:
+            line(f'  The website did not answer ({type(e).__name__}). Check the internet connection and try again.')
+            continue
+        if r.status_code == 410:  # let in, and told that there is no such job
+            config.save(site=code[0], token=code[1])
+            line(f'  Connected to {code[0]}')
+            return True
+        line('  The website did not accept this code. Make a new one on the Admin page.' if r.status_code == 401 else f'  The website answered with error {r.status_code}. Please try again.')
 
 
 def startup(on: bool) -> None:
