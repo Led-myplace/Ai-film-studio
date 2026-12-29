@@ -42,7 +42,7 @@ def test_one_prompt_becomes_story_cast_and_screenplay(monkeypatch):
     def model(system, prompt, schema, tokens):
         asked.append(prompt)
         if 'story' in schema['properties']:
-            return {'wish': 'An advert.', 'title': 'New Kitchen', 'story': 'Ana wants a new kitchen.', 'characters': [{'name': 'Ana', 'look': 'a woman in a green jumper'}], 'style': 'cinematic', 'voice': 'af_bella', 'mood': 'happy'}
+            return {'wish': 'An advert.', 'title': 'New Kitchen', 'story': 'Ana wants a new kitchen.', 'characters': [{'name': 'Ana', 'kind': 'person', 'what': 'woman', 'look': 'a woman in a green jumper'}], 'style': 'cinematic', 'voice': 'af_bella', 'mood': 'happy'}
         n = schema['properties']['scenes']['minItems']
         assert 'narration' not in schema['properties']['scenes']['items']['properties']
         return {'scenes': [{'picture': f'Ana {i}', 'motion': 'Ana walks', 'people': True, 'sound': 'rain'} for i in range(n)]}
@@ -92,6 +92,15 @@ def test_empty_scenes_stay_empty():
     assert writer.NOBODY not in g['4']['inputs']['text'] and g['5']['inputs']['text'].startswith('person')
     assert writer.NOBODY not in writer.picture_prompt({**lamp, 'picture': 'A child holds a lantern', 'people': False}, {}, '3d')
     assert writer.NOBODY not in writer.picture_prompt({'picture': 'A lantern'}, {}, '3d')
+
+
+def test_an_elephant_is_not_painted_as_a_girl():
+    plan = {'characters': [{'name': 'Lila', 'kind': 'animal', 'what': 'baby elephant', 'look': 'small female with grey skin and her red scarf'}, {'name': 'Tim', 'kind': 'person', 'what': 'boy', 'look': 'a boy in a blue shirt'}]}
+    p = writer.picture_prompt({'picture': 'Lila reaches out her hand while Lila smiles', 'people': True}, plan, '3d')
+    assert 'the baby elephant (small with grey skin and its red scarf) reaches out its foot while the baby elephant smiles' in p and writer.NOBODY in p
+    assert 'grey skin' in writer.picture_prompt({'picture': 'A young elephant stands in a forest'}, plan, '3d')
+    p = writer.picture_prompt({'picture': 'Tim pats Lila with his hand', 'people': False}, plan, '3d')
+    assert 'his hand' in p and 'blue shirt' in p and 'the baby elephant' in p and writer.NOBODY not in p
 
 
 def test_proofreading_keeps_scenes_the_same_length(monkeypatch):

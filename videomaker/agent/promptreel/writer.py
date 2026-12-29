@@ -77,14 +77,14 @@ DIRECTOR = f'''You are the director of a short narrated video. Somebody gives yo
 - wish: what the request asks for, in one plain English sentence. If it is in another language, or in Hindi typed with English letters, translate it carefully and miss nothing, because everything else follows from this sentence.
 - title: short and catchy, 2 to 7 words.
 - story: the wish as a whole story, in 3 or 4 sentences of plain English: who it is about, what they want or what goes wrong, what changes, and how it ends. For facts or an advert, write what is shown and said in order, and the thought it ends on. Be concrete. Surprise a little. Never invent prices, awards or promises for a real business.
-- characters: the cast. The main character first, then anyone else who appears in more than one scene. Give each a short name and a look of 10 to 20 words: what they are, age, build, hair or fur, clothes and colours. A look has only things that never change, so no feelings, no expressions and nothing they do. If the request names or describes someone, keep that. No characters for a video that has none.
+- characters: the cast. The main character first, then anyone else who appears in more than one scene. Give each a short name; their kind; what they are in one or two words, such as baby elephant, robot, woman, boy; and a look of 10 to 20 words: age, build, hair, skin or fur, colours, clothes. An animal looks like a real animal of its kind, in its natural colour, without clothes unless the request asks for them; one small thing such as a red scarf is fine. A look has only things that never change, so no feelings, no expressions and nothing they do. If the request names or describes someone, keep that. No characters for a video that has none.
 - style: {'; '.join(f'{k} = {v}' for k, v in STYLES.items())}.
 - voice: the narrator. {'; '.join(f'{k} = {v}' for k, v in VOICES.items())}.
 - mood: the mood of the music.'''
 SYSTEM = '''You write the screenplay of a short narrated video that people watch to the end. Write in plain, vivid spoken English.
 For every scene give:
 - narration: the exact words the narrator says. No stage directions, no headings, no emojis, no hashtags, no web addresses.
-- picture: what the camera sees at that moment, in one sentence of 15 to 35 words: who or what is in frame, what they are doing, where, and the light. Show the main character large and clearly lit, from the knees up or closer, seen from the front or the side, in the middle of doing something. Describe only visible things. It is one single moment, so never a transition or a before and after. Never ask for written words, letters, logos or split screens in the picture. Always call a character by the exact name from the cast, never only "a fox" or "the girl".
+- picture: what the camera sees at that moment, in one sentence of 15 to 35 words: who or what is in frame, what they are doing, where, and the light. Show the main character large and clearly lit, from the knees up or closer, seen from the front or the side, in the middle of doing something. Describe only visible things. It is one single moment, so never a transition or a before and after. Never ask for written words, letters, logos or split screens in the picture. Animals have trunks, paws, wings or beaks, never hands or fingers. Always call a character by the exact name from the cast, never only "a fox" or "the girl".
 - motion: what moves during this scene, in one sentence of 12 to 30 words. Start with the main character and give one large, clear action with the whole body that begins from the picture: walks towards us, turns and looks up, reaches out, jumps, runs. Then what moves around them, such as hair, leaves, rain or light. The action must be big enough to notice on a phone, so never only a flick or a glance, and never write that something is slow, slight, steady or still.
 - people: true if any human being is visible in the picture, false for scenes with only animals, things or places.
 - sound: the sound of the place, only if its source is really there. Indoors it is nearly always none.'''
@@ -95,7 +95,7 @@ def _object(**properties: dict) -> dict:
 
 
 TEXT = {'type': 'string'}
-CAST = _object(wish=TEXT, title=TEXT, story=TEXT, characters={'type': 'array', 'maxItems': 4, 'items': _object(name=TEXT, look=TEXT)},
+CAST = _object(wish=TEXT, title=TEXT, story=TEXT, characters={'type': 'array', 'maxItems': 4, 'items': _object(name=TEXT, kind={'type': 'string', 'enum': ['person', 'animal', 'creature or thing']}, what=TEXT, look=TEXT)},
                style={'type': 'string', 'enum': list(STYLES)}, voice={'type': 'string', 'enum': list(VOICES)}, mood={'type': 'string', 'enum': MOODS})
 
 
@@ -150,7 +150,7 @@ def write(prompt: str, seconds: int, before: dict | None = None) -> dict:
     said = given_words(prompt)
     lines = share_out(said, scene_count(prompt, seconds)) if said else []
     n, target = len(lines) or scene_count(prompt, seconds), round(seconds * WORDS_PER_SECOND)
-    cast = '\n'.join(f"- {c['name']}: {c['look']}" for c in plan['characters']) or 'Nobody'
+    cast = '\n'.join(f"- {c['name']}, {c['what']}: {c['look']}" for c in plan['characters']) or 'Nobody'
     ask = (f'The request:\n"""{prompt}"""\n\nIn short: {plan["wish"]}\nTitle: {plan["title"]}\nStory: {plan["story"]}\nCast:\n{cast}\n\nWrite the screenplay of this {seconds}-second video with exactly {n} scenes that tell the whole story. '
            'If the request describes its scenes, follow them in the same order. Use only the cast, and other people only in the background. ')
     if before:
@@ -236,18 +236,42 @@ UNSAFE = re.compile(r'\b(nude|naked|nsfw|topless|lingerie|sexual\w*|erotic\w*|go
 SHOTS = ['Eye-level medium shot', 'Low-angle full-body shot from the front', 'Side view full-body shot', 'Close-up shot', 'Three-quarter view from slightly above', 'Full-body shot with a deep background']
 
 
+def named(plan: dict, text: str) -> list[dict]:
+    return [c for c in plan.get('characters', []) if clean(c['name']) and re.search(rf"\b{re.escape(clean(c['name']))}\b", text, re.I)]
+
+
+def as_animals(text: str) -> str:
+    """A "she", a "face" or a "hand" is enough for the picture models to paint a girl in place of an elephant."""
+    for a, b in ((r'\b(?:fe)?male\s+', ''), (r'\b(?:her|his)\b', 'its'), (r'\b(?:she|he)\b', 'it'), (r'\b(?:hand|finger)(s?)\b', r'foot\1'), (r'\bfoots\b', 'feet'), (r'\bface\b', 'head')):
+        text = re.sub(a, b, text, flags=re.I)
+    return text
+
+
 def picture_prompt(scene: dict, plan: dict, style: str, index: int | None = None) -> str:
     """What the camera sees, between the two halves of the style. Each named character's look is written out so it stays the same."""
-    text, known = clean(scene['picture']).rstrip('.'), False
+    text = clean(scene['picture']).rstrip('.')
+    # "A young elephant" is the elephant of the story, also when the writer forgot to use its name.
     for ch in plan.get('characters', []):
-        name, look = clean(ch['name']), clean(ch['look']).rstrip('.')
-        if name and look and re.search(rf'\b{re.escape(name)}\b', text, re.I):
-            text, known = re.sub(rf'\b{re.escape(name)}\b', lambda m: f'{m[0]} ({look})', text, count=1, flags=re.I), True  # noqa: B023
+        noun = clean(ch.get('what') or '').lower().split()[-1:]
+        if noun and ch.get('kind', 'person') != 'person' and ch not in named(plan, text):
+            text = re.sub(rf'\b(?:an?|the)\s+(?:\w+\s+)?{re.escape(noun[0])}\b', lambda _: clean(ch['name']), text, count=1, flags=re.I)  # noqa: B023
+    cast = named(plan, text)
+    animals = bool(cast) and all(c.get('kind', 'person') != 'person' for c in cast) and not HUMAN.search(as_animals(text))
+    if animals:
+        text = as_animals(text)
+    for ch in cast:
+        name, look, what = re.escape(clean(ch['name'])), clean(ch['look']).rstrip('.'), clean(ch.get('what') or '').lower()
+        if ch.get('kind', 'person') != 'person' and what:
+            # The name goes too: "Lila" is a girl to a picture model.
+            text = re.sub(rf'\b{name}\b', f'the {what}', text, flags=re.I).replace(f'the {what}', f'the {what} ({as_animals(look)})', 1)
+        elif look:
+            text = re.sub(rf'\b{name}\b', lambda m: f'{m[0]} ({look})', text, count=1, flags=re.I)  # noqa: B023
+    known = bool(cast)
     if UNSAFE.search(text):
         text = UNSAFE.sub('', text) + ', modest, family friendly'
     kind, how, faces = STYLE[style]
     # Picture models love to add a stranger to an empty scene unless they are told not to.
-    empty = not known and not scene.get('people', True) and not HUMAN.search(text)
+    empty = animals or not known and not scene.get('people', True) and not HUMAN.search(text)
     shot = f' {SHOTS[index % len(SHOTS)]}.' if index is not None else ''
     return f"{kind}.{shot} {text}. {how}{f', {faces}' if faces and known else ''}.{f' {NOBODY}' if empty else ''}"
 
