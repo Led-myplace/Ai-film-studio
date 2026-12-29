@@ -21,8 +21,11 @@ CREATE TABLE jobs (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   request_key TEXT NOT NULL,         -- made by the browser once per press of Generate, so a double press is one job
-  mode TEXT NOT NULL CHECK (mode IN ('prompt','script')),
-  prompt TEXT NOT NULL,
+  thread_id TEXT NOT NULL,           -- the first video of the chat; a video that changes an earlier one shares it
+  parent_id TEXT,                    -- the video that this one changes
+  prompt TEXT NOT NULL,              -- what the person typed
+  brief TEXT NOT NULL,               -- the first request with every change asked for since, which is what the PC works from
+  plan TEXT,                         -- title, story, cast and screenplay, as soon as the PC has written them
   options TEXT NOT NULL,
   title TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','done','failed','cancelled')),
@@ -46,6 +49,7 @@ CREATE TABLE jobs (
   expires_at INTEGER
 );
 CREATE UNIQUE INDEX jobs_request ON jobs(user_id, request_key);
+CREATE INDEX jobs_thread ON jobs(thread_id, created_at);
 CREATE INDEX jobs_queue ON jobs(status, created_at);
 CREATE INDEX jobs_user ON jobs(user_id, created_at);
 CREATE INDEX jobs_files ON jobs(file_state, expires_at);

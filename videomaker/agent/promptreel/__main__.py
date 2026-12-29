@@ -1,4 +1,4 @@
-"""python -m promptreel [run | setup [--local] | check | make "an idea" [seconds=15 style=3d ...]]"""
+"""python -m promptreel [run | setup [--local] | check | make "an idea" [seconds=15 aspect=9:16 ...]]"""
 import logging
 import logging.handlers
 import sys
@@ -38,10 +38,10 @@ def main() -> None:
         import secrets
 
         from . import pipeline, services
-        o = {'aspect': '9:16', 'seconds': 15, 'resolution': '720p', 'style': 'cinematic', 'voice': 'af_heart', 'music': 'auto', 'captions': 'bold'}
+        o = {'aspect': '9:16', 'seconds': 15, 'resolution': '720p', 'music': 'auto', 'captions': 'bold'}
         o.update(a.split('=', 1) for a in sys.argv[3:])
         o['seconds'] = int(o['seconds'])
-        video, _, _ = pipeline.make_video({'id': secrets.token_hex(4), 'mode': 'prompt', 'prompt': sys.argv[2], 'options': o}, lambda stage, p, message, **_: print(f'{p:3}% {message}'))
+        video, _, _ = pipeline.make_video({'id': secrets.token_hex(4), 'prompt': sys.argv[2], 'options': o}, lambda stage, p, message, **_: print(f'{p:3}% {message}'))
         services.stop_all()
         print(video)
     else:

@@ -50,7 +50,7 @@ To install on another drive, run `setx PROMPTREEL_HOME D:\Promptreel` in a Comma
 
 ## What works in this version
 
-Text to video, script to video, 8 looks, 9 voices, word-by-word captions, generated music and background sounds, 9:16 / 16:9 / 1:1, 720p and 1080p, moving characters, live progress, cancel, download, video history, guests, accounts, credits with refunds, and an admin page (people, credits, limits, pause, PC status, log).
+The website works like a chat. You type what you want once, and the answer is the story, the cast, the screenplay and then the finished video. A next message changes that video, for example "make the ending happier" or "20 seconds, landscape". One prompt to a finished video: the AI chooses the story, cast, screenplay, look (8), voice (9), music, shape and length, and follows whatever the prompt says about them. Also word-by-word captions, generated music and background sounds, 9:16 / 16:9 / 1:1, 720p and 1080p, moving characters, live progress, cancel, download, video history, guests, accounts, credits with refunds, and an admin page (people, credits, limits, pause, PC status, log).
 
 **How the videos are made:** each scene starts as an AI picture. With a graphics card of 6 GB or more, Wan 2.2 then makes a moving clip from it in which the character really moves. Without one, the camera moves over the still picture. The site says on every video which of the two it is.
 
@@ -89,7 +89,7 @@ Being allowed to use a model does not give you rights to other people's characte
 cd web && npm ci && npm run check && npm test      # API tests in Cloudflare's local runtime
 cd agent && pip install -r requirements.txt pytest && python -m pytest tests
 python -m promptreel check                         # tries each real model once
-python -m promptreel make "an idea" seconds=15 style=3d    # one video, without the website
+python -m promptreel make "an idea"  seconds=15    # one video, without the website
 ```
 
 On Linux, install ComfyUI and Ollama yourself and name them in `~/Promptreel/config.json` as `comfyPython`, `comfyMain` and `ollama`. `python -m promptreel setup` then does the rest.

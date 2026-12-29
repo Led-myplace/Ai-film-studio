@@ -3,7 +3,7 @@ import { log, now, type Env, type User } from './util.ts';
 
 export const LEASE = 3 * 60_000, MAX_ATTEMPTS = 3, ONLINE = 45_000;
 export interface Job {
-  id: string; user_id: string; mode: string; prompt: string; options: string; title: string; status: string; stage: string; progress: number; message: string;
+  id: string; user_id: string; thread_id: string; parent_id: string | null; prompt: string; brief: string; plan: string | null; options: string; title: string; status: string; stage: string; progress: number; message: string;
   error: string | null; cost: number; refunded: number; attempts: number; worker_id: string | null; lease_until: number | null; created_at: number; started_at: number | null;
   finished_at: number | null; result: string | null; file_size: number; chunk_size: number; file_state: string; expires_at: number | null;
 }
@@ -50,7 +50,7 @@ export async function serverStatus(db: D1Database) {
 
 export function view(j: Job, user?: User) {
   return {
-    id: j.id, mode: j.mode, prompt: j.prompt, options: JSON.parse(j.options), title: j.title, status: j.status, stage: j.stage, progress: j.progress, message: j.message,
+    id: j.id, thread: j.thread_id, prompt: j.prompt, plan: j.plan ? JSON.parse(j.plan) : null, options: JSON.parse(j.options), title: j.title, status: j.status, stage: j.stage, progress: j.progress, message: j.message,
     error: j.error, cost: j.cost, refunded: !!j.refunded, createdAt: j.created_at, startedAt: j.started_at, finishedAt: j.finished_at,
     result: j.result ? JSON.parse(j.result) : null, video: j.file_state === 'stored', expired: j.file_state === 'expired', size: j.file_size, expiresAt: j.expires_at,
     ...(user?.role === 'admin' ? { userId: j.user_id, attempts: j.attempts } : {}),

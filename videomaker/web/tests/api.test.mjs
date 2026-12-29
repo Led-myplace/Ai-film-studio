@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { readPrompt } from '../server/shared.ts';
 
 const PORT = 8790 + Math.floor(Math.random() * 100), BASE = `http://localhost:${PORT}/api`, CODE = 'test-setup-code';
 const state = mkdtempSync(join(tmpdir(), 'pr-')), W = 'node_modules/wrangler/bin/wrangler.js';
@@ -39,7 +40,7 @@ const agent = async (method, path, body, o = {}) => {
   return { status: r.status, data: await r.json() };
 };
 const poll = (worker = 'pc', wantJob = true) => agent('POST', '/poll', { workerId: worker, name: worker, info: { ready: true }, wantJob });
-const order = (key, extra = {}) => ({ mode: 'prompt', prompt: 'A brave little lighthouse in a storm', options: { seconds: 15 }, requestKey: key, ...extra });
+const order = (key, extra = {}) => ({ prompt: 'A 15-second video of a brave little lighthouse in a storm', requestKey: key, ...extra });
 async function finish(id, bytes) {
   const { data } = await agent('POST', `/jobs/${id}/upload`, { size: bytes.length });
   for (let n = 0; n * data.chunkSize < bytes.length; n++) assert.equal((await agent('PUT', `/jobs/${id}/file/${n}`, bytes.subarray(n * data.chunkSize, (n + 1) * data.chunkSize))).status, 200);
@@ -48,6 +49,29 @@ async function finish(id, bytes) {
 }
 
 const owner = new Person(), ann = new Person(), bob = new Person();
+
+test('length, shape and the rest come from the prompt, and nothing is needed', () => {
+  const read = (t) => { const o = readPrompt(t, 60, true); return [o.seconds, o.aspect]; };
+  for (const [text, want] of [
+    ['a small fox finds a lantern', [30, '9:16']],
+    ['Make a 15 second video about tea', [15, '9:16']],
+    ['15-second cinematic advert for my kitchen shop, 16:9', [15, '16:9']],
+    ['a short film of 45 seconds about rain', [45, '9:16']],
+    ['1 minute story of two brothers, square video', [60, '1:1']],
+    ['Video Title: Dream Kitchen!\nDuration: 20 Seconds\nScene 1 (0–4 sec): search\nScene 2 (4–8 sec): find\nFormat: Vertical 9:16', [20, '9:16']],
+    ['Scene 1 (0–4 sec): search\nScene 2 (4–8 sec): find\nScene 3 (8–12 sec): the end', [12, '9:16']],
+    ['A man has 10 seconds to defuse the bomb in Times Square', [30, '9:16']],
+    ['He is 25 m tall and lives in a landscape of ice', [30, '9:16']],
+    ['a 5 minute documentary film', [60, '9:16']],
+    ['a 3 second clip', [10, '9:16']],
+  ]) assert.deepEqual(read(text), want, text);
+  const was = readPrompt('a 20 second film of a lake, no music', 60, true), next = (t) => { const o = readPrompt(t, 60, true, was); return [o.seconds, o.aspect, o.music]; };
+  assert.deepEqual(next('make the ending happier'), [20, '9:16', 'none']);
+  assert.deepEqual(next('make it 40 seconds and landscape'), [40, '16:9', 'none']);
+  assert.deepEqual(next('shorter please, and add music'), [12, '9:16', 'auto']);
+  const o = readPrompt('a quiet lake, no music and no captions, 1080p', 60, true);
+  assert.deepEqual([o.music, o.captions, o.resolution], ['none', 'none', '1080p']);
+});
 
 test('a brand-new website makes its own tables, also when several visitors come first', async () => {
   for (const r of await first) assert.equal(r.status, 200);
@@ -98,9 +122,9 @@ test('the PC takes the job, reports progress and delivers a video that plays and
   const { data } = await poll(), id = data.job.id;
   assert.equal(data.job.options.seconds, 15);
   assert.equal((await poll('pc2')).data.job, null);
-  assert.equal((await agent('POST', `/jobs/${id}/progress`, { stage: 'images', progress: 40, message: 'Picture 2 of 4', title: 'The Lighthouse' })).status, 200);
+  assert.equal((await agent('POST', `/jobs/${id}/progress`, { stage: 'images', progress: 40, message: 'Picture 2 of 4', title: 'The Lighthouse', plan: { title: 'The Lighthouse', story: 'A lamp is lit.', characters: [], scenes: [] } })).status, 200);
   const mid = (await ann.call('GET', `/jobs/${id}`)).data;
-  assert.deepEqual([mid.job.progress, mid.job.title, mid.server.online], [40, 'The Lighthouse', true]);
+  assert.deepEqual([mid.job.progress, mid.job.title, mid.job.plan.story, mid.server.online], [40, 'The Lighthouse', 'A lamp is lit.', true]);
   const bytes = new Uint8Array(9_000_000).map((_, i) => i % 251); // two pieces
   assert.equal((await agent('PUT', `/jobs/${id}/file/0`, bytes.subarray(0, 10))).status, 400);
   assert.equal((await finish(id, bytes)).status, 200);
@@ -112,6 +136,17 @@ test('the PC takes the job, reports progress and delivers a video that plays and
   const part2 = await get(ann, { range: 'bytes=8388608-8388611' });
   assert.deepEqual([...new Uint8Array(await part2.arrayBuffer())], [...bytes.subarray(8388608, 8388612)]);
   assert.equal((await get(bob)).status, 404); assert.equal((await get(new Person())).status, 401);
+});
+
+test('a change stays in the chat and gives the PC the earlier story', async () => {
+  const first = (await ann.call('GET', '/jobs')).data.jobs.find((j) => j.video), credits = (await ann.me()).user.credits;
+  assert.equal((await bob.call('POST', '/jobs', { prompt: 'happier', change: first.id, requestKey: 'x1' })).status, 404, 'only your own videos');
+  const { data } = await ann.call('POST', '/jobs', { prompt: 'make the ending happier', change: first.id, requestKey: 'x2' }), id = data.job.id;
+  assert.deepEqual([data.job.thread, data.job.options.seconds, data.job.title], [first.thread, 15, 'The Lighthouse']);
+  const job = (await poll()).data.job;
+  assert.equal(job.before.story, 'A lamp is lit.'); assert.match(job.prompt, /lighthouse in a storm[^]*make the ending happier/);
+  assert.deepEqual((await ann.call('GET', `/jobs/${id}`)).data.thread.map((j) => j.id), [first.id, id]);
+  await ann.call('POST', `/jobs/${id}/cancel`); assert.equal((await ann.me()).user.credits, credits);
 });
 
 test('failures retry, then give the credits back; cancelling refunds once', async () => {
@@ -142,8 +177,6 @@ test('credits, limits and blocked words are enforced', async () => {
   assert.equal((await owner.call('PATCH', `/admin/users/${uid}`, { credits: 2 })).status, 200);
   assert.equal((await bob.call('POST', '/jobs', order('c1'))).status, 402);
   assert.equal((await ann.call('POST', '/jobs', order('c2', { prompt: 'a nude person dancing' }))).status, 400);
-  assert.equal((await ann.call('POST', '/jobs', order('c3', { options: { seconds: 90 } }))).status, 400);
-  assert.equal((await ann.call('POST', '/jobs', { mode: 'script', prompt: 'word '.repeat(300), requestKey: 'c4' })).status, 400);
   assert.equal((await ann.call('POST', '/jobs', order('c5'), { 'x-csrf': 'wrong' })).status, 403);
   assert.equal((await owner.call('PUT', '/admin/settings', { paused: true, pauseNote: 'Back at 6' })).status, 200);
   const r = await ann.call('POST', '/jobs', order('c6')); assert.deepEqual([r.status, r.data.error], [503, 'Back at 6']);

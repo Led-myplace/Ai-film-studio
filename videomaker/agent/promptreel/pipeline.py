@@ -14,7 +14,7 @@ from PIL import Image
 from . import config, motion, pictures, render, services, sound, voice, writer
 
 log = logging.getLogger('promptreel')
-Report = Callable[..., None]  # report(stage, progress, message, title=None, log=None); raises Cancelled
+Report = Callable[..., None]  # report(stage, progress, message, title=None, log=None, plan=None); raises Cancelled
 
 
 class Cancelled(Exception):
@@ -31,11 +31,11 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
     if plan_file.exists():
         plan = json.loads(plan_file.read_text('utf-8'))
     else:
-        report('script', 3, 'Writing the script' if job['mode'] == 'prompt' else 'Reading your script')
-        with beating(report, 'script', 4, 'Writing the script'):
+        report('script', 3, 'Writing the story and choosing the cast')
+        with beating(report, 'script', 4, 'Writing the story, cast and screenplay'):
             services.stop('comfy')  # one model in memory at a time
             writer.ensure_model()
-            plan = writer.write(job['prompt'], o['seconds']) if job['mode'] == 'prompt' else writer.illustrate(job['prompt'])
+            plan = writer.write(job['prompt'], o['seconds'], job.get('before'))
         writer.release()
         for s in plan['scenes']:
             s['narration'] = writer.clean(s['narration'])
@@ -44,7 +44,9 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
     scenes = [s for s in plan['scenes'] if s['narration']]
     if not scenes:
         raise RuntimeError('There were no words to read aloud.')
-    report('script', 12, f'Script ready: {len(scenes)} scenes', title=title, log='\n'.join(s['narration'] for s in scenes))
+    style, narrator = plan['style'], plan['voice']
+    report('script', 12, f'Screenplay ready: {len(scenes)} scenes', title=title, log='\n'.join(s['narration'] for s in scenes),
+           plan={**{k: plan[k] for k in ('mood', 'style', 'voice', 'characters')}, 'title': title, 'story': writer.clean(plan['story']), 'scenes': [{k: s.get(k, '') for k in ('narration', 'picture', 'motion')} for s in scenes]})
 
     # 2. The voice sets the timing of everything else.
     speed, spoken = 1.0, []
@@ -52,10 +54,10 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
         spoken = []
         for i, s in enumerate(scenes):
             report('voice', 12 + round(8 * i / len(scenes)), f'Recording the voice, line {i + 1} of {len(scenes)}')
-            spoken.append(voice.speak(s['narration'], o['voice'], speed))
+            spoken.append(voice.speak(s['narration'], narrator, speed))
         length = sum(len(a) / voice.RATE for a, _ in spoken) + 0.3 * len(scenes) + 0.9
         ratio = length / o['seconds']
-        if attempt or job['mode'] == 'script' or 0.93 <= ratio <= 1.07:
+        if attempt or 0.93 <= ratio <= 1.07:
             break
         speed = min(1.18, max(0.88, ratio))
     gap, at, times = 0.3, 0.25, []
@@ -64,7 +66,7 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
         times.append((at, at + d))
         at += d
     # Never shorter than asked: the last picture stays a little longer, or every pause does if much is missing.
-    short = o['seconds'] + 0.1 - (at + 0.65) if job['mode'] == 'prompt' else 0
+    short = o['seconds'] + 0.1 - (at + 0.65)
     if short > 1:
         each = short / len(times)
         times = [(a + i * each, b + (i + 1) * each) for i, (a, b) in enumerate(times)]
@@ -75,14 +77,14 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
     times[-1] = (times[-1][0], total)
 
     # 3. The pictures.
-    moving = o.get('motion', 'characters') == 'characters' and motion.available()
+    moving = motion.available()
     size = render.OUT[o['resolution']][o['aspect']]
     seed, shots = zlib.crc32(job['id'].encode()), []
     for i, s in enumerate(scenes):
         f, p, note = work / f'{i}.png', 20 + round((15 if moving else 55) * i / len(scenes)), f'Making picture {i + 1} of {len(scenes)}'
         report('pictures', p, note)
         if not f.exists():
-            prompt = writer.picture_prompt(s, plan, o['style'], i)
+            prompt = writer.picture_prompt(s, plan, style, i)
             for attempt in range(2):
                 try:
                     pictures.make(prompt, o['aspect'], seed + i * 101 + attempt * 7919, Ticker(lambda: report('pictures', p, note)), start=moving and motion.detail() == 'small').save(work / 'new.png')  # noqa: B023
@@ -105,7 +107,7 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
             seconds = times[i][1] - times[i][0] + (render.CROSS if i + 1 < len(scenes) else 0)
             for smaller in (None, 'small'):
                 try:
-                    shots[i].clips = tuple(motion.make(Image.open(work / f'{i}.png').convert('RGB'), writer.motion_prompt(s, plan, o['style']), o['aspect'], seconds, seed + i, work / f'move-{i}{smaller or ""}',
+                    shots[i].clips = tuple(motion.make(Image.open(work / f'{i}.png').convert('RGB'), writer.motion_prompt(s, plan, style), o['aspect'], seconds, seed + i, work / f'move-{i}{smaller or ""}',
                                                        Ticker(lambda: report('motion', p, note)), size=smaller))  # noqa: B023
                     break
                 except (Cancelled, services.NotInstalled):
@@ -127,7 +129,7 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
         say[i:i + len(up)] += up[:n - i]
     say *= 0.8 / (np.abs(say).max() + 1e-9)
     mix = np.repeat(say[:, None], 2, 1)
-    mood = plan['mood'] if o['music'] == 'auto' else o['music']
+    mood = 'none' if o['music'] == 'none' else plan['mood']
     if mood in sound.MOODS:
         mix += sound.music(mood, total, seed)[:n] * 0.42 * sound.duck(say)[:, None]
     for i, s in enumerate(scenes):
@@ -151,8 +153,8 @@ def make_video(job: dict, report: Report) -> tuple[Path, Path, dict]:
     small.thumbnail((640, 640))
     small.save(poster, quality=82)
     return out, poster, {
-        **facts, 'title': title, 'scenes': [{'narration': s['narration'], 'picture': s['picture']} for s in scenes], 'music': mood,
-        'method': f'AI motion in {moved} of {len(scenes)} scenes' if 0 < moved < len(scenes) else 'AI motion in every scene' if moved else 'AI pictures with camera movement', 'models': {'pictures': 'Z-Image Turbo' if pictures.available() == 'quality' else 'DreamShaper 8 LCM', **({'motion': 'Wan 2.2 5B'} if moved else {}), 'voice': 'Kokoro', 'script': 'Qwen3 4B' if job['mode'] == 'prompt' else 'Your own script'},
+        **facts, 'title': title, 'music': mood,
+        'method': f'AI motion in {moved} of {len(scenes)} scenes' if 0 < moved < len(scenes) else 'AI motion in every scene' if moved else 'AI pictures with camera movement', 'models': {'pictures': 'Z-Image Turbo' if pictures.available() == 'quality' else 'DreamShaper 8 LCM', **({'motion': 'Wan 2.2 5B'} if moved else {}), 'voice': 'Kokoro', 'script': 'Qwen3 4B'},
         'madeIn': round(time.monotonic() - began),
     }
 

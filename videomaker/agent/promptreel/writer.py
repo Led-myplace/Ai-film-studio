@@ -1,4 +1,4 @@
-"""Writes the script with a language model that runs on this computer."""
+"""Invents the story and cast and writes the screenplay with a language model that runs on this computer."""
 import json
 import re
 
@@ -65,33 +65,73 @@ def release() -> None:
     services.stop('ollama')
 
 
-LOOK = {'type': 'object', 'properties': {'name': {'type': 'string'}, 'look': {'type': 'string'}}, 'required': ['name', 'look']}
-SYSTEM = '''You write short narrated videos that people watch to the end. Write in plain, vivid spoken English.
+STYLES = {
+    '3d': 'a cute 3D animated film, for children, animals, fantasy and funny stories', 'cinematic': 'a dramatic live-action film with real people or places', 'photo': 'natural realistic footage, for facts, travel, food and everyday life',
+    'anime': 'Japanese animation', 'comic': 'a bold comic book, for superheroes and action', 'watercolor': 'a gentle painted storybook', 'clay': 'handmade clay stop-motion', 'product': 'a polished advert in which the product is the star',
+}
+VOICES = {
+    'af_heart': 'warm woman', 'af_bella': 'lively woman, good for adverts', 'af_nicole': 'soft, whispering woman', 'am_michael': 'calm man, good for facts', 'am_fenrir': 'deep man, good for epic and tense stories', 'am_puck': 'playful man, good for jokes',
+    'bf_emma': 'clear British woman, good for history', 'bm_george': 'British storyteller, an older man', 'bm_fable': 'bright British man, good for fairy tales',
+}
+DIRECTOR = f'''You are the director of a short narrated video. Somebody gives you one request and will not answer any questions, so you decide everything they left out, and you decide it well. Whatever the request does say about the story, people, look, voice, mood or brand, you follow exactly.
+- wish: what the request asks for, in one plain English sentence. If it is in another language, or in Hindi typed with English letters, translate it carefully and miss nothing, because everything else follows from this sentence.
+- title: short and catchy, 2 to 7 words.
+- story: the wish as a whole story, in 3 or 4 sentences of plain English: who it is about, what they want or what goes wrong, what changes, and how it ends. For facts or an advert, write what is shown and said in order, and the thought it ends on. Be concrete. Surprise a little. Never invent prices, awards or promises for a real business.
+- characters: the cast. The main character first, then anyone else who appears in more than one scene. Give each a short name and a look of 10 to 20 words: what they are, age, build, hair or fur, clothes and colours. A look has only things that never change, so no feelings, no expressions and nothing they do. If the request names or describes someone, keep that. No characters for a video that has none.
+- style: {'; '.join(f'{k} = {v}' for k, v in STYLES.items())}.
+- voice: the narrator. {'; '.join(f'{k} = {v}' for k, v in VOICES.items())}.
+- mood: the mood of the music.'''
+SYSTEM = '''You write the screenplay of a short narrated video that people watch to the end. Write in plain, vivid spoken English.
 For every scene give:
-- narration: the exact words the narrator says. No stage directions, no headings, no emojis, no hashtags.
-- picture: what the camera sees at that moment, in one sentence of 15 to 35 words: who or what is in frame, what they are doing, where, and the light. Show the main character large and clearly lit, from the knees up or closer, seen from the front or the side, in the middle of doing something. Describe only visible things. Never ask for written words, letters, logos or split screens in the picture. Always call a recurring character by the exact name you gave in characters, never only "a fox" or "the girl".
+- narration: the exact words the narrator says. No stage directions, no headings, no emojis, no hashtags, no web addresses.
+- picture: what the camera sees at that moment, in one sentence of 15 to 35 words: who or what is in frame, what they are doing, where, and the light. Show the main character large and clearly lit, from the knees up or closer, seen from the front or the side, in the middle of doing something. Describe only visible things. It is one single moment, so never a transition or a before and after. Never ask for written words, letters, logos or split screens in the picture. Always call a character by the exact name from the cast, never only "a fox" or "the girl".
 - motion: what moves during this scene, in one sentence of 12 to 30 words. Start with the main character and give one large, clear action with the whole body that begins from the picture: walks towards us, turns and looks up, reaches out, jumps, runs. Then what moves around them, such as hair, leaves, rain or light. The action must be big enough to notice on a phone, so never only a flick or a glance, and never write that something is slow, slight, steady or still.
 - people: true if any human being is visible in the picture, false for scenes with only animals, things or places.
-- sound: one background sound that fits, or none.
-In characters, list the main character first, and anyone else who appears in more than one scene, each with a short name and a look of 10 to 20 words: what they are, age, build, hair or fur, clothes and colours. The look must not change during the video.'''
+- sound: the sound of the place, only if its source is really there. Indoors it is nearly always none.'''
 
 
-def _schema(n: int, narration: bool) -> dict:
-    scene = {'picture': {'type': 'string'}, 'motion': {'type': 'string'}, 'people': {'type': 'boolean'}, 'sound': {'type': 'string', 'enum': SOUNDS}}
-    if narration:
-        scene = {'narration': {'type': 'string'}, **scene}
-    return {'type': 'object', 'properties': {
-        'title': {'type': 'string'}, 'mood': {'type': 'string', 'enum': MOODS}, 'characters': {'type': 'array', 'items': LOOK, 'maxItems': 4},
-        'scenes': {'type': 'array', 'minItems': n, 'maxItems': n, 'items': {'type': 'object', 'properties': scene, 'required': list(scene)}}},
-        'required': ['title', 'mood', 'characters', 'scenes']}
+def _object(**properties: dict) -> dict:
+    return {'type': 'object', 'properties': properties, 'required': list(properties)}
+
+
+TEXT = {'type': 'string'}
+CAST = _object(wish=TEXT, title=TEXT, story=TEXT, characters={'type': 'array', 'maxItems': 4, 'items': _object(name=TEXT, look=TEXT)},
+               style={'type': 'string', 'enum': list(STYLES)}, voice={'type': 'string', 'enum': list(VOICES)}, mood={'type': 'string', 'enum': MOODS})
+
+
+def _screenplay(n: int, narration: bool) -> dict:
+    scene = {'picture': TEXT, 'motion': TEXT, 'people': {'type': 'boolean'}, 'sound': {'type': 'string', 'enum': SOUNDS}}
+    return _object(scenes={'type': 'array', 'minItems': n, 'maxItems': n, 'items': _object(**({'narration': TEXT} if narration else {}), **scene)})
+
+
+HEARD = {'rain': r'rain|storm|drizzl', 'wind': r'wind|storm|hill|mountain|desert|savann|field|cliff|snow|sky|breeze', 'sea': r'\bsea|ocean|beach|waves?\b|shore|coast|harbou?r|ship|\bboat', 'birds': r'bird|forest|garden|\bpark|meadow|trees?\b|savann|jungle|grass|farm', 'fire': r'fire|flame|torch|candle', 'city': r'city|street|traffic|town|market|crowd'}
+
+
+def fitting_sounds(scenes: list[dict]) -> list[dict]:
+    """The model likes to add rain to a kitchen, so a sound stays only where its source is seen or mentioned."""
+    for s in scenes:
+        if not re.search(HEARD.get(s.get('sound'), '$^'), f"{s['picture']} {s['narration']}", re.I):
+            s['sound'] = 'none'
+    return scenes
 
 
 def words(text: str) -> int:
     return len(text.split())
 
 
-def scene_count(seconds: int) -> int:
-    return max(3, min(18, round(seconds / 4)))  # short enough for one moving clip each
+def scene_count(prompt: str, seconds: int) -> int:
+    """As many scenes as the prompt lists, or enough to keep each one short enough for one moving clip."""
+    listed = [int(n) for n in re.findall(r'\bscene\s*#?\s*(\d{1,2})\b', prompt, re.I)]
+    if len(set(listed)) > 1 and set(listed) == set(range(1, max(listed) + 1)) and 2 <= seconds / max(listed) <= 12:
+        return max(listed)
+    return max(3, min(18, round(seconds / 4)))
+
+
+def given_words(prompt: str) -> str:
+    """The narration, when the prompt spells it out, as in: Voiceover: "..." """
+    found = re.finditer(r'\b(?:voice[\s-]?over|narration|narrator(?: says)?|script)\b[^\S\n]*[:=-]?\s*(?:"([^"]+)"|“([^”]+)”)', prompt, re.I)
+    text = next((clean(m[1] or m[2]) for m in reversed(list(found))), '')  # the last one, in case a change replaced it
+    return text if words(text) >= 5 else ''
 
 
 def clean(text: str) -> str:
@@ -100,23 +140,42 @@ def clean(text: str) -> str:
     return re.sub(r'\s+', ' ', text).strip()
 
 
-def write(prompt: str, seconds: int) -> dict:
-    """A plan for a prompt. The length is checked, and rewritten once if the narration is far off."""
-    n, target = scene_count(seconds), round(seconds * WORDS_PER_SECOND)
-    ask = (f'Video idea: """{prompt}"""\n\nWrite a {seconds}-second video with exactly {n} scenes. The whole narration must be about {target} words, so {round(target / n)} to {round(target / n) + 3} words in each scene. '
-           'Open with a line that makes people stop scrolling. Then something happens because of it, and the last scene completes exactly what the idea promises, with a line people remember. '
-           'Keep to the characters in the idea and add another only if the story needs one. Every line is a full, flowing sentence that follows from the line before.')
+def write(prompt: str, seconds: int, before: dict | None = None) -> dict:
+    """Everything the video needs, from one prompt: first the story and the cast, then the screenplay. `before` is the plan of the video that the prompt changes."""
+    old = ''
+    if before:
+        old = ('\n\nThis video was made before, and the person now asks for a change. Keep its title, story, names, looks, style and voice word for word, except where the change needs something else:\n'
+               + json.dumps({k: before[k] for k in ('title', 'story', 'characters', 'style', 'voice', 'mood')}, ensure_ascii=False))
+    plan = _ask(DIRECTOR, f'The request:\n"""{prompt}"""{old}\n\nThe video lasts {seconds} seconds.', CAST, 900)
+    said = given_words(prompt)
+    lines = share_out(said, scene_count(prompt, seconds)) if said else []
+    n, target = len(lines) or scene_count(prompt, seconds), round(seconds * WORDS_PER_SECOND)
+    cast = '\n'.join(f"- {c['name']}: {c['look']}" for c in plan['characters']) or 'Nobody'
+    ask = (f'The request:\n"""{prompt}"""\n\nIn short: {plan["wish"]}\nTitle: {plan["title"]}\nStory: {plan["story"]}\nCast:\n{cast}\n\nWrite the screenplay of this {seconds}-second video with exactly {n} scenes that tell the whole story. '
+           'If the request describes its scenes, follow them in the same order. Use only the cast, and other people only in the background. ')
+    if before:
+        ask += '\nThe narration of the earlier video was:\n' + '\n'.join(s['narration'] for s in before['scenes']) + '\nKeep what still fits, and make the change that was asked for easy to notice.\n'
+    if lines:
+        # The words are fixed, so only the pictures are written.
+        plan['scenes'] = _ask(SYSTEM, ask + 'The narration is fixed:\n' + '\n'.join(f'{i + 1}. {t}' for i, t in enumerate(lines)), _screenplay(n, False), 400 + 140 * n)['scenes']
+        for s, t in zip(plan['scenes'], lines, strict=True):
+            s['narration'] = t
+        fitting_sounds(plan['scenes'])
+        return plan
+    ask += (f'The whole narration must be about {target} words, so {round(target / n)} to {round(target / n) + 3} words in each scene. '
+            'Open with a line that makes people stop scrolling. Then something happens because of it, and the last scene completes exactly what the request promises, with a line people remember. '
+            'Every line is a full, flowing sentence that follows from the line before.')
     best = None
-    for attempt in range(3):
-        plan = _ask(SYSTEM, ask if not best else ask + f'\nYour last draft had {best[1]} words of narration. It must have about {target}.', _schema(n, True), 400 + 170 * n)
-        total = sum(words(s['narration']) for s in plan['scenes'])
-        if all(s['narration'].strip() and s['picture'].strip() for s in plan['scenes']) and (not best or abs(total - target) < abs(best[1] - target)):
-            best = (plan, total)
+    for _ in range(3):
+        scenes = _ask(SYSTEM, ask if not best else ask + f'\nYour last draft had {best[1]} words of narration. It must have about {target}.', _screenplay(n, True), 400 + 170 * n)['scenes']
+        total = sum(words(s['narration']) for s in scenes)
+        if all(s['narration'].strip() and s['picture'].strip() for s in scenes) and (not best or abs(total - target) < abs(best[1] - target)):
+            best = (scenes, total)
         if best and -0.1 * target <= best[1] - target <= target * 0.2:
             break
     if not best:
         raise RuntimeError('The script writer did not produce a usable script.')
-    return polish(best[0], prompt)
+    return polish({**plan, 'scenes': fitting_sounds(best[0])}, prompt)
 
 
 EDITOR = '''You are a strict script editor. You get the numbered lines of a short narration that will be read aloud.
@@ -137,39 +196,24 @@ def polish(plan: dict, idea: str) -> dict:
     return plan
 
 
-def split_script(text: str, target: int = 13) -> list[str]:
-    """Cuts a user's own script into scenes at sentence ends, and at commas in very long sentences. Every word is kept."""
-    parts: list[str] = []
-    for s in re.split(r'(?<=[.!?…])["”’\')]*\s+|\n+', clean_lines(text)):
-        s = clean(s)
-        while words(s) > 26:
-            w = s.split()
-            cut = next((i + 1 for i in sorted(range(8, len(w) - 6), key=lambda i: abs(i - len(w) // 2)) if w[i][-1] in ',;:—'), len(w) // 2)
-            parts.append(' '.join(w[:cut]))
-            s = ' '.join(w[cut:])
-        if s:
-            parts.append(s)
-    out: list[str] = []
-    for p in parts:
-        if out and words(out[-1]) + words(p) <= target:
-            out[-1] += ' ' + p
-        else:
-            out.append(p)
-    return out
-
-
-def clean_lines(text: str) -> str:
-    return re.sub(r'[*_#`~]+', ' ', text)
-
-
-def illustrate(script: str) -> dict:
-    """Pictures for a script the user wrote. Their words are read exactly as written."""
-    lines = split_script(script)
-    listed = '\n'.join(f'{i + 1}. {t}' for i, t in enumerate(lines))
-    plan = _ask(SYSTEM, f'The narration is fixed. Do not change it. It has {len(lines)} scenes:\n{listed}\n\nGive a title, and for each scene in order its picture, motion, people and sound.', _schema(len(lines), False), 400 + 140 * len(lines))
-    for s, t in zip(plan['scenes'], lines, strict=True):
-        s['narration'] = t
-    return plan
+def share_out(text: str, n: int) -> list[str]:
+    """Cuts fixed words into at most n lines of similar length, at the ends of sentences and phrases where possible. Every word is kept."""
+    w = text.split()
+    n = max(1, min(n, len(w) // 3))
+    ideal = len(w) / n
+    stop = [0 if x[-1] in '.!?…' or x[-2:-1] in ('.', '!', '?') else 0.15 if x[-1] in ',;:—' else 1.5 for x in w]
+    # best[i] is the cheapest way to cut the first i words into k lines.
+    best: list[tuple[float, list[int]]] = [(0.0, [])] + [(float('inf'), [])] * len(w)
+    for k in range(1, n + 1):
+        new: list[tuple[float, list[int]]] = [(float('inf'), [])] * (len(w) + 1)
+        for i in range(k, len(w) + 1):
+            for j in range(k - 1, i):
+                cost = best[j][0] + ((i - j - ideal) / ideal) ** 2 + (stop[i - 1] if i < len(w) else 0)
+                if cost < new[i][0]:
+                    new[i] = (cost, [*best[j][1], i])
+        best = new
+    cuts = [0, *best[-1][1]]
+    return [' '.join(w[a:b]) for a, b in zip(cuts, cuts[1:], strict=False)]
 
 
 # For each look: what the picture is, how it is made, and what is added only when somebody is in it.

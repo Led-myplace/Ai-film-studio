@@ -160,20 +160,17 @@ app.delete('/account', signedIn, async (c) => {
 // A first gate for a public website. The picture prompts get a second one on the PC.
 const BLOCKED = /\b(porn\w*|nude|nudes|naked|nsfw|hentai|sexual\w*|sex|erotic\w*|rape\w*|incest|loli\w*|behead\w*|child abuse)\b/i;
 
-const pick = <T extends object>(v: unknown, from: T, fallback: keyof T) => (typeof v === 'string' && Object.hasOwn(from, v) ? v : fallback) as keyof T;
 app.post('/jobs', signedIn, async (c) => {
   const u = c.get('user'), b = await body(c), s = await settings(c.env.DB), db = c.env.DB;
   if (s.paused) fail(503, s.pauseNote || 'New videos are paused at the moment. Please try again later.');
-  const mode = b.mode === 'script' ? 'script' : 'prompt', prompt = str(b.prompt, mode === 'script' ? S.MAX_SCRIPT : S.MAX_PROMPT);
-  if (prompt.length < 8) fail(400, mode === 'script' ? 'Please paste a longer script.' : 'Please describe your video in a few more words.');
+  const prompt = str(b.prompt, S.MAX_PROMPT);
+  // A change to an earlier video stays in the same chat and starts from its story and cast.
+  const from = b.change ? await db.prepare('SELECT * FROM jobs WHERE id = ? AND user_id = ?').bind(str(b.change, 40), u.id).first<Job>() : null;
+  if (b.change && !from) fail(404, 'The video you want to change is not here any more. Please start a new one.');
+  if (prompt.length < (from ? 3 : 8)) fail(400, 'Please describe your video in a few more words.');
   if (BLOCKED.test(prompt)) fail(400, 'This site does not make sexual or abusive videos. Please change the text.');
-  const o = (b.options ?? {}) as Record<string, unknown>;
-  const seconds = mode === 'script' ? S.scriptSeconds(prompt) : S.DURATIONS.includes(Number(o.seconds) as 15) ? Number(o.seconds) : S.DEFAULTS.seconds;
-  if (seconds > s.maxSeconds) fail(400, `Videos can be up to ${s.maxSeconds} seconds. ${mode === 'script' ? 'Please shorten the script.' : ''}`.trim());
-  const options: S.Options = {
-    aspect: pick(o.aspect, S.ASPECTS, S.DEFAULTS.aspect), seconds, resolution: s.allow1080p ? pick(o.resolution, S.RESOLUTIONS, S.DEFAULTS.resolution) : '720p',
-    style: pick(o.style, S.STYLES, S.DEFAULTS.style), voice: pick(o.voice, S.VOICES, S.DEFAULTS.voice), music: pick(o.music, S.MUSIC, S.DEFAULTS.music), captions: pick(o.captions, S.CAPTIONS, S.DEFAULTS.captions), motion: pick(o.motion, S.MOTION, S.DEFAULTS.motion),
-  };
+  const brief = from ? `${from.brief.slice(0, 5000)}\n\nChange asked for later, which counts more than anything above: ${prompt.slice(0, 1500)}` : prompt;
+  const options = S.readPrompt(prompt, s.maxSeconds, s.allow1080p, from ? JSON.parse(from.options) : undefined), seconds = options.seconds;
   const cost = S.price(seconds, options.resolution), id = uid(), key = str(b.requestKey, 60) || id, t = now();
   const existing = await db.prepare('SELECT * FROM jobs WHERE user_id = ? AND request_key = ?').bind(u.id, key).first<Job>();
   if (existing) return c.json({ job: view(existing) });
@@ -184,10 +181,10 @@ app.post('/jobs', signedIn, async (c) => {
   const made = 'EXISTS (SELECT 1 FROM jobs WHERE id = ?1)';
   // One transaction: the job exists only if the credits were there, and the credits go only if the job exists.
   await db.batch([
-    db.prepare(`INSERT OR IGNORE INTO jobs (id, user_id, request_key, mode, prompt, options, title, cost, created_at, message)
-      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'Waiting in the queue' WHERE EXISTS (SELECT 1 FROM users WHERE id = ?2 AND credits >= ?8)
+    db.prepare(`INSERT OR IGNORE INTO jobs (id, user_id, request_key, thread_id, prompt, options, title, cost, created_at, brief, parent_id, message)
+      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, 'Waiting in the queue' WHERE EXISTS (SELECT 1 FROM users WHERE id = ?2 AND credits >= ?8)
       AND (SELECT COUNT(*) FROM jobs WHERE user_id = ?2 AND status IN ('queued','running')) < ?10`)
-      .bind(id, u.id, key, mode, prompt, JSON.stringify(options), firstWords(prompt), cost, t, s.maxActivePerUser),
+      .bind(id, u.id, key, from?.thread_id ?? id, prompt, JSON.stringify(options), from?.title ?? firstWords(prompt), cost, t, s.maxActivePerUser, brief, from?.id ?? null),
     db.prepare(`UPDATE users SET credits = credits - ?2, last_seen_at = ?4 WHERE id = ?3 AND ${made}`).bind(id, cost, u.id, t),
     db.prepare(`INSERT INTO ledger (user_id, job_id, delta, reason, created_at) SELECT ?2, ?1, ?3, 'Video', ?4 WHERE ${made}`).bind(id, u.id, -cost, t),
   ]);
@@ -209,7 +206,8 @@ app.get('/jobs/:id', signedIn, async (c) => {
   await sweep(c.env);
   const j = await ownJob(c);
   const ahead = j.status === 'queued' ? await c.env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'running' OR (status = 'queued' AND created_at < ?)").bind(j.created_at).first<{ n: number }>() : null;
-  return c.json({ job: view(j, c.get('user')), ahead: ahead?.n ?? 0, server: await serverStatus(c.env.DB).then((s) => ({ online: s.online, ready: s.ready, motion: s.motion })) });
+  const { results: thread } = await c.env.DB.prepare('SELECT * FROM jobs WHERE thread_id = ? AND user_id = ? ORDER BY created_at LIMIT 50').bind(j.thread_id, j.user_id).all<Job>();
+  return c.json({ job: view(j, c.get('user')), thread: thread.map((x) => view(x, c.get('user'))), ahead: ahead?.n ?? 0, server: await serverStatus(c.env.DB).then((s) => ({ online: s.online, ready: s.ready, motion: s.motion })) });
 });
 app.post('/jobs/:id/cancel', signedIn, async (c) => {
   const j = await ownJob(c);
@@ -261,7 +259,8 @@ app.post('/agent/poll', async (c) => {
     WHERE id = (SELECT id FROM jobs WHERE status = 'queued' AND not_before <= ?3 ORDER BY created_at LIMIT 1) AND status = 'queued' RETURNING *`).bind(id, t + LEASE, t).first<Job>();
   if (!j) return c.json({ job: null, paused: false });
   await log(db, j.id, 'info', `Started on ${str(b.name, 60) || id}, try ${j.attempts}`).run();
-  return c.json({ job: { id: j.id, mode: j.mode, prompt: j.prompt, options: JSON.parse(j.options), attempt: j.attempts }, paused: false });
+  const before = j.parent_id ? await db.prepare('SELECT plan FROM jobs WHERE id = ?').bind(j.parent_id).first<string | null>('plan') : null;
+  return c.json({ job: { id: j.id, prompt: j.brief, options: JSON.parse(j.options), attempt: j.attempts, before: before ? JSON.parse(before) : null }, paused: false });
 });
 /** The job, if this PC still holds it. A cancelled or re-queued job answers 410 and the PC drops it. */
 async function heldJob(c: Ctx) {
@@ -271,9 +270,9 @@ async function heldJob(c: Ctx) {
 }
 app.post('/agent/jobs/:id/progress', async (c) => {
   const j = await heldJob(c), b = await body(c), db = c.env.DB, t = now();
-  const p = Math.max(1, Math.min(99, Math.round(Number(b.progress) || 1))), title = str(b.title, 90), note = str(b.log, 1000);
+  const p = Math.max(1, Math.min(99, Math.round(Number(b.progress) || 1))), title = str(b.title, 90), note = str(b.log, 1000), plan = b.plan ? JSON.stringify(b.plan) : '';
   await db.batch([
-    db.prepare('UPDATE jobs SET stage = ?, progress = ?, message = ?, lease_until = ?, title = COALESCE(?, title) WHERE id = ?').bind(str(b.stage, 20), p, str(b.message, 200), t + LEASE, title || null, j.id),
+    db.prepare('UPDATE jobs SET stage = ?, progress = ?, message = ?, lease_until = ?, title = COALESCE(?, title), plan = COALESCE(?, plan) WHERE id = ?').bind(str(b.stage, 20), p, str(b.message, 200), t + LEASE, title || null, plan && plan.length <= 40000 ? plan : null, j.id),
     db.prepare('UPDATE workers SET last_seen_at = ? WHERE id = ?').bind(t, j.worker_id),
     ...(note ? [log(db, j.id, 'info', note)] : []),
   ]);

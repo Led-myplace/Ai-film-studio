@@ -1,5 +1,6 @@
 """Fast tests of the PC program. No models are needed: the real models are tried by `python -m promptreel check`."""
 import json
+from pathlib import Path
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -21,11 +22,58 @@ def home(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_a_script_keeps_every_word_in_order():
-    text = 'Hello there! This is short. ' + 'This sentence goes on, and on, and on, because its writer never once stopped to breathe, or to think, or even to look up from the page. ' + 'The end.\nReally'
-    parts = writer.split_script(text)
-    assert ' '.join(parts).split() == text.split()
-    assert all(3 <= writer.words(p) <= 26 for p in parts[:-1])
+KITCHEN = """Video Title: Your Dream Kitchen! Duration: 15 Seconds
+Scene 1 (0-4 sec): The Search. Scene 2 (4-8 sec): The Discovery. Scene 3 (8-12 sec): The Transformation. Scene 4 (12-15 sec): The Happy Ending.
+Voiceover: "Dreaming of a beautiful new kitchen? Find your perfect cabinets, stay within budget, and transform your space!" Music: upbeat"""
+
+
+def test_words_and_scenes_in_the_prompt_are_used_as_given():
+    said = writer.given_words(KITCHEN)
+    assert said.startswith('Dreaming of') and said.endswith('your space!') and not writer.given_words('a story with a warm voiceover about "tea"')
+    assert writer.scene_count(KITCHEN, 15) == 4 and writer.scene_count('a fox in scene 7', 30) == 8
+    assert writer.share_out(said, 4) == ['Dreaming of a beautiful new kitchen?', 'Find your perfect cabinets,', 'stay within budget,', 'and transform your space!']
+    for n in (1, 3, 9):
+        assert ' '.join(writer.share_out(said, n)) == said and len(writer.share_out(said, n)) <= n
+
+
+def test_one_prompt_becomes_story_cast_and_screenplay(monkeypatch):
+    asked = []
+
+    def model(system, prompt, schema, tokens):
+        asked.append(prompt)
+        if 'story' in schema['properties']:
+            return {'wish': 'An advert.', 'title': 'New Kitchen', 'story': 'Ana wants a new kitchen.', 'characters': [{'name': 'Ana', 'look': 'a woman in a green jumper'}], 'style': 'cinematic', 'voice': 'af_bella', 'mood': 'happy'}
+        n = schema['properties']['scenes']['minItems']
+        assert 'narration' not in schema['properties']['scenes']['items']['properties']
+        return {'scenes': [{'picture': f'Ana {i}', 'motion': 'Ana walks', 'people': True, 'sound': 'rain'} for i in range(n)]}
+    monkeypatch.setattr(writer, '_ask', model)
+    plan = writer.write(KITCHEN, 15)
+    assert len(asked) == 2 and 'green jumper' in asked[1] and 'Ana wants' in asked[1]
+    assert (plan['style'], plan['voice'], len(plan['scenes'])) == ('cinematic', 'af_bella', 4)
+    assert {s['sound'] for s in plan['scenes']} == {'none'}  # no rain in a kitchen
+    assert plan['scenes'][0]['narration'] == 'Dreaming of a beautiful new kitchen?'
+
+
+def test_a_change_starts_from_the_earlier_video(monkeypatch):
+    asked = []
+    before = {'title': 'New Kitchen', 'story': 'Ana wants a new kitchen.', 'characters': [], 'style': 'clay', 'voice': 'af_bella', 'mood': 'happy', 'scenes': [{'narration': 'Ana is tired.'}]}
+
+    def model(system, prompt, schema, tokens):
+        asked.append(prompt)
+        if 'story' in schema['properties']:
+            return {**before, 'wish': 'Happier.'}
+        n = next(iter(schema['properties'].values()))['minItems']
+        return {'scenes': [{'narration': 'one two three four five six seven eight nine', 'picture': 'x', 'motion': 'x', 'people': True, 'sound': 'none'}] * n, 'lines': ['x'] * n}
+    monkeypatch.setattr(writer, '_ask', model)
+    assert writer.write('a kitchen advert\n\nChange: happier', 15, before)['style'] == 'clay'
+    assert 'Ana wants a new kitchen.' in asked[0] and 'Ana is tired.' in asked[1]
+
+
+def test_every_look_and_voice_the_writer_may_choose_exists():
+    import re
+    web = (Path(__file__).parents[2] / 'web/server/shared.ts').read_text('utf-8')
+    assert set(writer.STYLES) == set(writer.STYLE)
+    assert all(re.search(rf"['\s]{k}'?: '", web) for k in (*writer.STYLES, *writer.VOICES))
 
 
 def test_a_character_looks_the_same_in_each_picture():
@@ -196,7 +244,7 @@ def test_downloads_resume_wait_when_limited_and_are_verified(home, server, monke
     assert not list(home.glob('x.bin*'))
 
 
-JOB = {'id': 'ab-c', 'mode': 'prompt', 'prompt': 'a story', 'options': {}}
+JOB = {'id': 'ab-c', 'prompt': 'a story', 'options': {}}
 
 
 def connect(server, monkeypatch):

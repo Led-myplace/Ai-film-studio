@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Options } from '../server/shared.ts';
+import type { Options, STYLES, VOICES } from '../server/shared.ts';
 
 export interface Me {
   user: { id: string; email: string | null; name: string; role: 'user' | 'admin'; guest: boolean; credits: number } | null;
@@ -8,9 +8,10 @@ export interface Me {
   server: { online: boolean; ready: boolean; motion: boolean; waiting: number };
 }
 export interface Job {
-  id: string; mode: 'prompt' | 'script'; prompt: string; options: Options; title: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; stage: string; progress: number;
+  id: string; thread: string; prompt: string; options: Options; title: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; stage: string; progress: number;
   message: string; error: string | null; cost: number; refunded: boolean; createdAt: number; startedAt: number | null; finishedAt: number | null; video: boolean; expired: boolean; size: number; expiresAt: number | null;
-  result: { seconds: number; width: number; height: number; method: string; madeIn: number; models: Record<string, string>; scenes: { narration: string; picture: string }[] } | null;
+  result: { seconds: number; width: number; height: number; method: string; madeIn: number; models: Record<string, string> } | null;
+  plan: { title: string; story: string; style: keyof typeof STYLES; voice: keyof typeof VOICES; characters: { name: string; look: string }[]; scenes: { narration: string; picture: string; motion: string }[] } | null;
   who?: string; attempts?: number;
 }
 

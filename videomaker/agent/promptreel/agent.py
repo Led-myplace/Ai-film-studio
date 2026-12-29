@@ -100,11 +100,11 @@ def work(site: Site, job: dict) -> None:
     state['job'] = {'id': jid, 'title': job['prompt'][:70], 'progress': 1, 'message': 'Starting'}
     say(f"Job {jid}: {job['prompt'][:80]!r}")
 
-    def report(stage: str, progress: int, message: str, title: str | None = None, log: str | None = None) -> None:
+    def report(stage: str, progress: int, message: str, title: str | None = None, log: str | None = None, plan: dict | None = None) -> None:
         if state['job'].get('message') != message:
             say(f'  {message}')
         state['job'] = {**state['job'], 'progress': progress, 'message': message, **({'title': title} if title else {})}
-        site.call('POST', f'/jobs/{jid}/progress', json={'stage': stage, 'progress': progress, 'message': message, 'title': title, 'log': log})
+        site.call('POST', f'/jobs/{jid}/progress', json={'stage': stage, 'progress': progress, 'message': message, 'title': title, 'log': log, 'plan': plan})
 
     try:
         video, poster, result = pipeline.make_video(job, report)

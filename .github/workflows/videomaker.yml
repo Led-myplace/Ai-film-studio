@@ -62,7 +62,7 @@ jobs:
       - name: Make a video
         run: |
           cd agent
-          C:\Promptreel\apps\env\Scripts\python.exe -m promptreel make "Three surprising facts about why the sea is salty" seconds=15 style=3d
+          C:\Promptreel\apps\env\Scripts\python.exe -m promptreel make "Three surprising facts about why the sea is salty" seconds=15
       - if: always()
         uses: actions/upload-artifact@v4
         with:
